@@ -1,6 +1,6 @@
-# Lean Wallet
+# Lean Wallet Calls · 钱包批量调用
 
-[English](README.md) · [Lean 项目目录](https://github.com/shencebebetterme/lean-portfolio) · [EIP-5792](https://eips.ethereum.org/EIPS/eip-5792)
+[English](README.md) · [Lean 项目目录](https://github.com/shencebebetterme/lean-portfolio/blob/main/README.zh-CN.md) · [EIP-5792](https://eips.ethereum.org/EIPS/eip-5792)
 
 三次调用、两张回执、一个原子批次。每次调用究竟在哪笔交易里？
 这个 Lean 4 检查器离线回放钱包通信记录，对照独立提供的上链日志，逐项核对

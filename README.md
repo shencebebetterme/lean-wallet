@@ -1,6 +1,6 @@
-# Lean Wallet
+# Lean Wallet Calls
 
-[简体中文](README.zh-CN.md) · [Lean portfolio](https://github.com/shencebebetterme/lean-portfolio) · [EIP-5792](https://eips.ethereum.org/EIPS/eip-5792)
+[简体中文](README.zh-CN.md) · [Lean Portfolio](https://github.com/shencebebetterme/lean-portfolio) · [EIP-5792](https://eips.ethereum.org/EIPS/eip-5792)
 
 Three calls, two receipts, one atomic batch. Which transaction covered each call?
 This Lean 4 checker replays a wallet conversation and compares it with a supplied

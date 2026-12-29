@@ -1,4 +1,4 @@
-name = "lean-wallet"
+name = "lean-wallet-calls"
 version = "0.1.0"
 defaultTargets = ["Wallet", "wallet"]
 

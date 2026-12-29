@@ -1,5 +1,5 @@
 {
-  "name": "lean-wallet",
+  "name": "lean-wallet-calls",
   "private": true,
   "devDependencies": {
     "viem": "2.58.15"
