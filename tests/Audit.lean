@@ -85,3 +85,6 @@ run_cmd do
               throwError "unexpected axiom {dep} in {info.name}"
   if count == 0 then throwError "no theorems imported"
   logInfo m!"Audited {count} theorem declarations including generated lemmas"
+
+#print axioms Wallet.Delivery.sound
+#print axioms Wallet.Delivery.wrong_credits

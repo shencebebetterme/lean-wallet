@@ -4,7 +4,7 @@
 
 Replay EIP-5792 wallet batches and compare requests with EVM calldata, receipts and logs. Lean 4 checks which calls ran, which effects survived a revert and whether a recorded viem fallback follows the selected policy.
 
-[Replay a proof](https://github.com/shencebebetterme/LeanFactory/blob/main/PROJECTS.md#lean-wallet-calls)
+[Replay a proof](https://github.com/shencebebetterme/LeanFactory/blob/main/PROJECTS.md#lean-wallet-calls) · [Reconfirm delivery after a reorg](#reconfirm-delivery-after-a-reorg)
 
 ## Follow a call into the EVM
 
@@ -115,7 +115,7 @@ only the −32601 case passes policy within this profile. Neither case has
 native confirmation. The supported SDK profile requires complete serial
 submission, a stable chain, explicit opt-in, no upgrades and no extensions.
 
-All three L5 paths have distinct trust boundaries. The ordinary path trusts
+These three L5 paths have distinct trust boundaries. The ordinary path trusts
 the journal's attribution. It cannot detect a changed silent call without
 execution frames. The two Anvil paths trust a complete, authentic local
 capture, the contract identity and the specified tracer conventions. No
@@ -305,3 +305,113 @@ attributes calls and logs, records any upgrade before submission and verifies
 network stability. A matching trace alone cannot establish real execution,
 internal call contiguity, material effects, finality, ID unpredictability or
 wallet privacy. The checker neither signs nor transmits transactions.
+
+## Reconfirm delivery after a reorg
+
+All three Viem waits returned successful receipts in the
+[redirected run](examples/delivery/redirected.json). The contract total went
+from 13 to 2 at rollback and back to 13. **Item 9 still received nothing.**
+The replacement at nonce 3 credited three units to item 8. Viem reported
+`replaced`. An application that accepts any successful resolution would
+miss the change.
+
+This separate L5 profile follows serial calls to a
+[local counter contract](integration/evm/Delivery.sol). It leaves the
+original EIP-5792 polling rules unchanged. Run from the repository root
+with the pinned Lean toolchain and Python 3.10+.
+
+```sh
+lake build
+d=$(mktemp -d)
+python3 -S scripts/delivery.py examples/delivery/reincluded.json --write "$d/Fresh.lean"
+python3 -S scripts/delivery.py examples/delivery/reincluded.json --verify "$d/Fresh.lean"
+python3 -S scripts/delivery.py examples/delivery/repriced.json
+
+# Each command below returns 1 for the same observed fault.
+python3 -S scripts/delivery.py examples/delivery/redirected.json --write "$d/Fault.lean" || test "$?" -eq 1
+python3 -S scripts/delivery.py examples/delivery/redirected.json --verify "$d/Fault.lean" || test "$?" -eq 1
+```
+
+| Local observation | Viem resolution of slot 1 | Outcome |
+| --- | --- | --- |
+| [Reincluded](examples/delivery/reincluded.json) | Same hash, new block | Three new receipt positions, depths 4, 3, 2 |
+| [Higher gas limit](examples/delivery/repriced.json) | `repriced`, identical calldata, zero gas price | Three matching deliveries, depths 5, 4, 3 |
+| [Redirected](examples/delivery/redirected.json) | `replaced`, same sender and nonce, changed calldata | Exit 1, `replacement_input`, `mismatch=1`, expected item 9, actual item 8 |
+
+The [collector](integration/evm/delivery.mjs) reads the common anchor at
+block 2, including a prior credit of two units. It mines the old suffix,
+waits for confirmations, then restores an Anvil snapshot. All three
+receipt lookups now return `null`. After an empty block, the collector
+mines the selected suffix. It rechecks the original hashes and calls
+`waitForTransactionReceipt` with the original sender, nonce and payload.
+In the redirected run, `getTransactionConfirmations` on the **cached**
+second receipt returns 5 even though the original hash lookup is empty.
+The replacement has depth 4. The SDK's height count alone cannot identify
+the included transaction.
+
+[Wallet.Delivery.sound](Wallet/DeliveryProof.lean) proves that each
+accepted request slot has its own nonce, exact calldata, successful receipt
+and matching event at a location in the selected block's transaction list.
+No refreshed receipt belongs to any removed block. Undoing the removed
+suffix and replaying each new block prefix agrees with both the observed
+counters and the corresponding prefix of the original requests. Repeated
+payloads count once per slot. The proof gives the final nonce, total and
+per-item sums. On the recorded refusal, the kernel also proves
+`DeliveryReplay.notRecovered` from unequal item balances.
+
+The [CLI](scripts/delivery.py) emits JSON. Exit 0 means acceptance, 1 a
+domain refusal, and 2 malformed input, a certificate mismatch or a tool
+error. Both proof modes preserve these decisions. Use a new file for
+`--write`. The verifier regenerates the typed proof and exact input SHA-256,
+compares every byte and runs Lean with `--trust=0` only on its private
+reconstruction. Treat certificates like the input because they include the
+sender, payload and counter values. The [offline tests](tests/test_delivery.py) independently
+replay logs, cross all six mismatched file pairs and refute both acceptance
+and recovery after substituting an orphaned position with the same hash.
+Run `python3 -S tests/test_delivery.py --all-proofs` to issue and verify
+all 40 additional refusals, including a cut where only the stale receipt
+meets the depth threshold.
+
+### Reproduce the two branches
+
+The [lockfile](integration/evm/package-lock.json) pins Anvil 1.7.1, Viem
+2.58.15 and solc 0.8.35. Use Node 22+ on a supported host. The tests use
+private IPC, unlocked zero-balance development accounts and zero value.
+
+```sh
+npm ci --prefix integration/evm --include=dev --include=optional --ignore-scripts --no-audit --no-fund
+# Only on x86-64 Linux with glibc older than 2.35, after installation
+# python3 integration/evm/prepare-libc.py
+d=$(mktemp -d)
+node integration/evm/delivery.mjs "$d"
+diff -r examples/delivery "$d"
+node integration/evm/delivery.mjs --sweep
+```
+
+The optional sweep issues and verifies 12 fresh fork records with 156
+branch transactions, four refusals, up to 16 transactions per block and
+unit counts above 2¹²⁸. One layout follows 16 items across 32 adopted
+blocks. The [decoder](Wallet/DeliveryWire.lean) accepts
+`wallet-delivery/1` captures up to 512 KiB with up to 32 blocks per suffix,
+16 transactions per suffix and 16 tracked items. Dedicated blocks contain
+only the sender's successful `deliver(uint256,uint256)` calls with positive
+unit counts or are empty. The [model](Wallet/Delivery.lean) checks both
+header chains, complete transaction lists and every block's counters.
+
+| Input | Meaning |
+| --- | --- |
+| `chainId`, `from`, `to`, `requests`, `minimum` | One sender and contract, ordered item and unit quantities, positive confirmation threshold including the inclusion block |
+| `anchor`, `rollback`, `probes` | The common block and state before and after rollback, then one lookup per original transaction hash |
+| `removed`, `adopted` | Two suffixes starting after the anchor. Each block pairs its header and transaction hashes with complete transaction and receipt projections, plus the post-block nonce and counter reads |
+| `waits` | Original hash, depth before rollback, depth from the cached receipt at the new head, fresh lookup of the original hash, Viem replacement reason, resolved position, status and refreshed depth |
+
+Integer RPC quantities use minimal hex. Contract reads and event words
+occupy 32 bytes. The counters use exact natural numbers without wraparound.
+
+**Trust boundary.** The caller identifies the canonical branch, authenticates
+the RPC observations and contract, and supplies the complete window.
+JSON projection, byte binding and collection run outside the kernel. These
+proofs establish consistency of the recorded data. They do not establish
+fork choice, finality, signature validity, EVM correctness or payment.
+[Lean Reorg](https://github.com/shencebebetterme/lean-reorg) covers log
+index recovery under a separately supplied canonical window.

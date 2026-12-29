@@ -1,6 +1,6 @@
 name = "lean-wallet-calls"
 version = "0.1.0"
-defaultTargets = ["Wallet", "wallet"]
+defaultTargets = ["Wallet", "wallet", "delivery"]
 
 [leanOptions]
 warningAsError = true
@@ -11,3 +11,7 @@ name = "Wallet"
 [[lean_exe]]
 name = "wallet"
 root = "Main"
+
+[[lean_exe]]
+name = "delivery"
+root = "DeliveryMain"

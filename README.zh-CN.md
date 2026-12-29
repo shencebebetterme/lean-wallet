@@ -4,7 +4,7 @@
 
 重放 EIP-5792 钱包批次，将请求与 EVM 调用数据、回执和日志对照。Lean 4 核对实际执行的调用、回滚后保留的效果，以及 viem 的降级行为是否符合所选策略。
 
-[复验命令与证明](https://github.com/shencebebetterme/LeanFactory/blob/main/PROJECTS.md#lean-wallet-calls)
+[复验命令与证明](https://github.com/shencebebetterme/LeanFactory/blob/main/PROJECTS.md#lean-wallet-calls) · [重组后重新核对交付](#重组后重新核对交付)
 
 ## 跟踪调用进入 EVM
 
@@ -104,7 +104,7 @@ python3 scripts/verify.py --viem examples/viem/anvil.json "$d/Blocked.lean"
 原生确认。此 SDK 模型要求完成全部逐笔提交、链保持稳定、显式允许降级，
 且没有升级或扩展能力。
 
-三条 L5 路径的信任边界各不相同。普通钱包模式信任上链日志中的归属，缺少
+这三条 L5 路径的信任边界各不相同。普通钱包模式信任上链日志中的归属，缺少
 执行帧时无法发现静默调用被改写。两条 Anvil 路径都依赖完整真实的本地采集、
 合约身份和指定跟踪器的约定。证书不能证明交易的链上包含性、终局性或实际
 状态改变。JSON 解码和逐字节比对在内核外执行。证书以十六进制保留完整输入，
@@ -264,3 +264,98 @@ node tests/viem.mjs --certificates
 提供完整的上链日志，标注调用与事件的归属，确认升级发生在提交前。
 记录匹配本身无法证明真实链上执行、交易内部调用的连续性、实质效果、终局性、
 ID 不可预测性或钱包隐私。检查器不签名，也不向外发送交易。
+
+## 重组后重新核对交付
+
+在[改写条目的实测记录](examples/delivery/redirected.json)中，Viem 三次等待都拿到了
+成功回执。合约总数在回滚时从 13 退到 2，随后又回到 13。**条目 9 却没有收到任何
+单位。** nonce 为 3 的替换交易把 3 个单位记给了条目 8。Viem 如实报告 `replaced`，
+应用若只看回执是否成功，就会漏掉这次改写。
+
+这条独立的 L5 路径跟踪对[本地计数合约](integration/evm/Delivery.sol)的逐笔调用，
+保留原有 EIP-5792 轮询规则。使用固定版本的 Lean 和 Python 3.10 以上版本，
+在仓库根目录运行以下命令。
+
+```sh
+lake build
+d=$(mktemp -d)
+python3 -S scripts/delivery.py examples/delivery/reincluded.json --write "$d/Fresh.lean"
+python3 -S scripts/delivery.py examples/delivery/reincluded.json --verify "$d/Fresh.lean"
+python3 -S scripts/delivery.py examples/delivery/repriced.json
+
+# 以下两条命令对同一实测故障都返回 1
+python3 -S scripts/delivery.py examples/delivery/redirected.json --write "$d/Fault.lean" || test "$?" -eq 1
+python3 -S scripts/delivery.py examples/delivery/redirected.json --verify "$d/Fault.lean" || test "$?" -eq 1
+```
+
+| 本地观测 | Viem 对第 1 号位置的处理（从 0 起） | 结果 |
+| --- | --- | --- |
+| [重新上链](examples/delivery/reincluded.json) | 哈希相同，所在区块改变 | 三个回执位置全部刷新，确认数为 4、3、2 |
+| [提高 gas 上限](examples/delivery/repriced.json) | `repriced`，调用数据不变，gas 单价仍为零 | 三次交付均符合请求，确认数为 5、4、3 |
+| [改写条目](examples/delivery/redirected.json) | `replaced`，发送方与 nonce 不变，调用数据改变 | 退出码 1，`replacement_input`，`mismatch=1`，期望条目 9，实际条目 8 |
+
+[采集器](integration/evm/delivery.mjs)在第 2 块读取共同锚点，其中已有 2 个单位。
+旧分支达到确认数后，采集器恢复 Anvil 快照。此时逐一查询旧回执，三次都返回
+`null`。新分支先产生一个空块，再执行交易。采集器重新查询原哈希，并携带原发送方、
+nonce 和调用内容执行 `waitForTransactionReceipt`。在改写条目的样例中，
+第二笔旧交易按哈希查询已无回执，但将**缓存的旧回执**传给
+`getTransactionConfirmations` 仍得到 5。新交易实际有 4 次确认。仅按高度计算的
+确认数无法确定哪笔交易进入了当前分支。
+
+[Wallet.Delivery.sound](Wallet/DeliveryProof.lean) 证明每个通过检查的请求位置都对应
+自己的 nonce、完全匹配的调用字节、成功回执与事件，且能在选定分支的交易列表中找到
+对应位置。刷新后的回执都不属于被移除的区块。从旧分支末态逐笔撤销，再重放新分支
+的任意区块前缀，结果与实测计数器和原始请求相应前缀的结果一致。相同调用按各自位置
+计入一次。结论包含最终 nonce、总数及逐条目增量。对实测拒绝样例，内核还根据条目
+计数不相等，证明 `DeliveryReplay.notRecovered`。
+
+[命令行](scripts/delivery.py)输出 JSON。退出码 0 表示通过，1 表示模型拒绝，
+2 表示输入格式错误、证书错配或工具故障。发证和核验都保留这一判定。
+`--write` 要求新建文件。核验器重建类型化证明并绑定原始文件的 SHA-256，
+逐字节比对后，仅对在临时目录中重建的源码运行 `--trust=0`。证书保留发送方、
+调用内容和计数器读数，须与原始输入同样保管。
+[离线测试](tests/test_delivery.py)独立重放日志，检查六种证书交叉错配，
+并将同一交易哈希的回执位置换回旧分支，在 Lean 中同时反证检查条件和恢复结论。
+运行 `python3 -S tests/test_delivery.py --all-proofs`，可对另外 40 份拒绝样本逐一
+发证和核验，其中一份仅旧回执满足确认数门槛。
+
+### 复现两条分支
+
+[锁文件](integration/evm/package-lock.json)固定 Anvil 1.7.1、Viem 2.58.15
+和 solc 0.8.35。在支持的平台上使用 Node 22 以上版本。测试通过私有 IPC 访问
+临时节点，仅使用零余额的开发账户，所有交易的转账金额均为零。
+
+```sh
+npm ci --prefix integration/evm --include=dev --include=optional --ignore-scripts --no-audit --no-fund
+# 仅在 glibc 低于 2.35 的 x86-64 Linux 上，安装后执行下一行
+# python3 integration/evm/prepare-libc.py
+d=$(mktemp -d)
+node integration/evm/delivery.mjs "$d"
+diff -r examples/delivery "$d"
+node integration/evm/delivery.mjs --sweep
+```
+
+可选扩展测试对 12 组新采集的分叉记录逐份发证、核验，两个分支共执行 156 笔交易，
+其中 4 组交付被拒绝。单块最多测试 16 笔交易，单位数覆盖超过 2¹²⁸ 的整数。
+其中一种布局跟踪了新分支上 32 个区块内的 16 个条目。
+[解析器](Wallet/DeliveryWire.lean)支持不超过 512 KiB 的 `wallet-delivery/1`，
+每条分支最多 32 块、16 笔交易，最多跟踪 16 个条目。区块只能为空，或全部由
+同一发送方成功调用 `deliver(uint256,uint256)`，每次增加的单位数为正。
+[模型](Wallet/Delivery.lean)核对两条分支的区块链接、完整交易列表和每个区块
+观测到的 nonce 与计数器快照。
+
+| 输入 | 含义 |
+| --- | --- |
+| `chainId`、`from`、`to`、`requests`、`minimum` | 单一发送方与合约、按顺序排列的条目及单位数、正整数确认门槛（包含交易所在块） |
+| `anchor`、`rollback`、`probes` | 回滚前后的共同区块及其状态，随后逐笔查询原交易哈希 |
+| `removed`、`adopted` | 从共同锚点之后开始的两段分支。每个区块记录头部信息和交易哈希列表、逐笔交易和回执的字段投影，以及块末 nonce 与计数器读数 |
+| `waits` | 原交易哈希、回滚前确认数、新分支末端按旧回执计算的确认数、原哈希的新查询结果、Viem 替换原因、本次回执位置、状态及确认数 |
+
+RPC 整数采用最短十六进制写法。合约读数与事件数据字占 32 字节。
+计数器按精确自然数计算，不允许溢出回绕。
+
+**信任边界**。调用方负责选定规范分支，确认 RPC 记录与合约真实，并提供完整窗口。
+JSON 投影、字节绑定和采集在内核外完成。证明说明记录内部一致，不证明分叉选择、
+终局性、签名有效性、EVM 正确性或真实支付。
+[Lean Reorg](https://github.com/shencebebetterme/lean-reorg/blob/main/README.zh-CN.md)
+另行处理给定规范窗口下的日志索引恢复。

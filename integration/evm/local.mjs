@@ -339,3 +339,14 @@ export async function captureFallback(local, {
     sdk: { id: result.id, pending, final }, execution: { transactions },
   }
 }
+
+// Queue a single block on our private chain, retaining the zero-value and
+// unlocked-development-account checks used by the original adapter.
+export async function mineTogether(local, txs) {
+  assert(locals.has(local) && txs.length > 0)
+  const { submit, mine } = locals.get(local)
+  const hashes = []
+  for (const tx of txs) hashes.push(await submit(tx))
+  await mine()
+  return hashes
+}
