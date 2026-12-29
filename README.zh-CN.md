@@ -1,10 +1,10 @@
 # Lean Wallet Calls · 钱包批量调用
 
-[English](README.md) · [Lean 项目目录](https://github.com/shencebebetterme/lean-portfolio/blob/main/README.zh-CN.md) · [EIP-5792](https://eips.ethereum.org/EIPS/eip-5792)
+[English](README.md) · [LeanFactory](https://github.com/shencebebetterme/LeanFactory/blob/main/README.zh-CN.md) · [EIP-5792](https://eips.ethereum.org/EIPS/eip-5792)
 
-钱包已经确认，记录中的请求仍可能和实际调用不符吗？
-[改写静默操作的反例](examples/evm/mismatch.json)中，响应与上链日志依旧相互
-匹配。按请求重建链上交易的调用字节，就能发现差异。
+重放 EIP-5792 钱包批次，将请求与 EVM 调用数据、回执和日志对照。Lean 4 核对实际执行的调用、回滚后保留的效果，以及 viem 的降级行为是否符合所选策略。
+
+[复验命令与证明](https://github.com/shencebebetterme/LeanFactory/blob/main/PROJECTS.md#lean-wallet-calls)
 
 ## 跟踪调用进入 EVM
 
@@ -28,6 +28,12 @@ EIP-5792 适配器，在临时 Anvil 链部署 OpenZeppelin Multicall 并复现�
 [项目的客户端策略](Wallet/Viem.lean)仍拒绝这次重试。运行
 `.lake/build/bin/wallet --viem examples/viem/anvil.json` 可同时看到两项判定，
 预期退出码 1，`executionMatches=true`。
+
+## 确认成功但调用不符
+
+钱包已经确认，记录中的请求仍可能和实际调用不符吗？
+[改写静默操作的反例](examples/evm/mismatch.json)中，响应与上链日志依旧相互
+匹配。按请求重建链上交易的调用字节，就能发现差异。
 
 ## 离线核验原生 EVM 证书
 

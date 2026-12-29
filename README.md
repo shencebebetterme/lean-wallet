@@ -1,11 +1,10 @@
 # Lean Wallet Calls
 
-[简体中文](README.zh-CN.md) · [Lean Portfolio](https://github.com/shencebebetterme/lean-portfolio) · [EIP-5792](https://eips.ethereum.org/EIPS/eip-5792)
+[简体中文](README.zh-CN.md) · [LeanFactory](https://github.com/shencebebetterme/LeanFactory) · [EIP-5792](https://eips.ethereum.org/EIPS/eip-5792)
 
-Can a wallet confirm a batch even when the recorded request contains a
-different call? The [changed silent operation](examples/evm/mismatch.json)
-still agrees with its wallet response and journal. Rebuilding the on-chain
-calldata exposes the mismatch.
+Replay EIP-5792 wallet batches and compare requests with EVM calldata, receipts and logs. Lean 4 checks which calls ran, which effects survived a revert and whether a recorded viem fallback follows the selected policy.
+
+[Replay a proof](https://github.com/shencebebetterme/LeanFactory/blob/main/PROJECTS.md#lean-wallet-calls)
 
 ## Follow a call into the EVM
 
@@ -31,6 +30,13 @@ transactions. Two commit. The [recording](examples/viem/anvil.json) matches
 the mined execution, yet the [client policy](Wallet/Viem.lean) rejects that
 retry. Run `.lake/build/bin/wallet --viem examples/viem/anvil.json` for the
 two judgments. Expect exit 1 and `executionMatches=true`.
+
+## A confirmation for a different call
+
+Can a wallet confirm a batch even when the recorded request contains a
+different call? The [changed silent operation](examples/evm/mismatch.json)
+still agrees with its wallet response and journal. Rebuilding the on-chain
+calldata exposes the mismatch.
 
 ## Verify a native EVM certificate
 
