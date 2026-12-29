@@ -1,4 +1,4 @@
-import Wallet.Audit
+import Wallet.Recording
 import Wallet.Rpc
 
 /-! Decode the status, inclusion journal and optional fallback recording. -/
@@ -85,7 +85,7 @@ def upgrade (j : Json) : Read Upgrade := do
   | "declined" => return .declined
   | _ => throw "invalid upgrade observation"
 
-def trace (j : Json) : Read Trace := do
+def recording (j : Json) : Read Recording := do
   keys j ["capabilities", "send", "evidence", "polls", "allowFallback", "fallback"]
   let (b, reply) ← (send (← j.getObjVal? "send")).mapError ("send: " ++ ·)
   let d ← (discover b (← j.getObjVal? "capabilities")).mapError ("capabilities: " ++ ·)
@@ -97,8 +97,13 @@ def trace (j : Json) : Read Trace := do
   let allow := (← opt j "allowFallback" Json.getBool?).getD false
   let journal ← (arrayOf inclusion (← evidence.getObjVal? "journal")).mapError ("journal: " ++ ·)
   let (rs, fault) ← (polls reply (← j.getObjVal? "polls")).mapError ("polls: " ++ ·)
-  let plan ← (opt j "fallback" serial).mapError ("fallback: " ++ ·)
-  return ⟨⟨d, obs, prior, allow⟩, b, reply, rs, fault, journal, plan⟩
+  let serialRun ← (opt j "fallback" serialHashes).mapError ("fallback: " ++ ·)
+  let t := Trace.mk ⟨d, obs, prior, allow⟩ b reply rs fault journal (serialRun.map Prod.fst)
+  let x := Recording.mk t ((serialRun.map Prod.snd).getD [])
+  unless x.bound do throw "inconsistent serial hash vector"
+  return x
+
+def trace (j : Json) : Read Trace := (recording j).map Recording.trace
 
 private def mode : Atomic → String
   | .absent => "absent"
@@ -106,37 +111,14 @@ private def mode : Atomic → String
   | .ready => "ready"
   | .supported => "supported"
 
-private def phase (t : Trace) : String :=
-  if !t.valid then "invalid"
-  else if t.fallback.isSome then "serial_submitted"
-  else if t.lookupFault.isSome then "lookup_error"
-  else match t.reply with
-  | .fault _ => "rpc_error"
-  | .timeout => "timeout"
-  | .accepted _ =>
-    match t.reports.getLast?.map Report.stage with
-    | none => "submitted"
-    | some .pending => "pending"
-    | some .confirmed => "confirmed"
-    | some .offchain => "offchain_failure"
-    | some .reverted => "reverted"
-    | some .partialRevert => "partial_revert"
-
 def verdict (t : Trace) : Json :=
-  let fault := match t.reply with
-    | .fault code => some code
-    | _ => t.lookupFault
-  let fallback :=
-    if !t.valid then "blocked"
-    else if t.fallback.isSome then "observed"
-    else if fallbackAllowed t.ctx t.batch t.reply then "eligible"
-    else "blocked"
+  let d := t.decision
   Json.mkObj [
-    ("valid", toJson t.valid), ("confirmed", toJson t.confirmed), ("phase", toJson (phase t)),
-    ("fallback", toJson fallback), ("rpcError", toJson fault),
-    ("atomicCapability", toJson (mode t.ctx.discovery.atomic)),
-    ("calls", toJson t.batch.calls.length), ("polls", toJson t.reports.length),
-    ("receipts", toJson t.journal.length), ("transactionByCall", toJson t.transactionByCall),
-    ("reason", toJson ((t.checks.find? fun kv => !kv.2).map Prod.fst))]
+    ("valid", toJson d.valid), ("confirmed", toJson d.confirmed), ("phase", toJson d.phase),
+    ("fallback", toJson d.fallback), ("rpcError", toJson d.rpcError),
+    ("atomicCapability", toJson (mode d.atomicCapability)),
+    ("calls", toJson d.calls), ("polls", toJson d.polls),
+    ("receipts", toJson d.receipts), ("transactionByCall", toJson d.transactionByCall),
+    ("reason", toJson d.reason)]
 
 end Wallet.Wire

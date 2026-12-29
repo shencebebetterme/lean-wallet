@@ -69,6 +69,16 @@ Lean 判定。两种执行方式都覆盖一至三次操作的全部失败组合
 最后变为 18/14。只有显式运行 `node integration/evm/replay.mjs --write`
 才会刷新记录文件。
 
+运行 `node integration/evm/replay.mjs --certificates` 可以对实时采集的记录
+生成并核验 102 份证明。37 批原生调用各生成一份普通钱包证书和一份 EVM 证书，
+28 批完成逐笔提交的降级调用各生成一份 Viem 证书，其中 14 批被策略拒绝。
+测试也核对包含 8 个动态输入、长度为 3,466 个字符的 Multicall 字节串。
+额外的内核复验需要更长时间。
+
+[普通钱包记录](../../examples/sdk/atomic.json)直接取自第一批原生调用，
+[降级对照](../../examples/viem/method-not-found.json)保留了它自己的真实上链交易。
+参见[离线决策核验](../../README.zh-CN.md#核验普通钱包与-viem-决策)。
+
 ## Viem 自行决定降级时会发生什么
 
 测试程序会另起一条临时链，把 `wallet_sendCalls` 直接发给 Anvil。

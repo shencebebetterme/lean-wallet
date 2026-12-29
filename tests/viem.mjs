@@ -6,6 +6,10 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { createWalletClient, custom } from 'viem'
 import { base } from 'viem/chains'
+import { verifyCapture } from '../integration/verify.mjs'
+
+assert(process.argv.length === 2 || (process.argv.length === 3 && process.argv[2] === '--certificates'))
+const certify = process.argv[2] === '--certificates'
 
 const cli = fileURLToPath(new URL('../.lake/build/bin/wallet', import.meta.url))
 function fixture(name) {
@@ -15,7 +19,9 @@ function lean(record) {
   const out = spawnSync(cli, { input: JSON.stringify(record) + '\n', encoding: 'utf8' })
   assert.equal(out.stderr, '')
   assert.equal(out.status, 0, out.stdout)
-  return JSON.parse(out.stdout)
+  const verdict = JSON.parse(out.stdout)
+  if (certify) verifyCapture('wallet', record, verdict)
+  return verdict
 }
 function rpcError({ code, message }) {
   return Object.assign(new Error(message), { code })

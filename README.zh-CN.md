@@ -56,10 +56,56 @@ python3 scripts/verify.py examples/evm/atomic.json "$d/Wallet.lean"
 仅在有效 JSON 末尾追加一个换行，再配上旧证书，核验器也会以 1 退出并向
 标准错误输出 `certificate_mismatch`。
 
-L5 范围限于原生 `--evm` 模式。JSON 解码器和逐字节比对属于内核外的可信
-环节。证书以十六进制保留完整原文，须按原记录的敏感程度保管。采集真实性、
-跟踪完整性、合约身份、链上包含性、终局性和状态变化仍需外部验证。
-普通上链日志与 `--viem` 路径有 L4 回放对照，暂不签发证书。
+## 核验普通钱包与 Viem 决策
+
+[普通钱包记录](examples/sdk/atomic.json)从上面第一批 Viem 与 Anvil
+实际执行中直接提取，包含请求、两次轮询和上链日志。
+
+```sh
+d=$(mktemp -d)
+.lake/build/bin/wallet --certificate "$d/Ordinary.lean" examples/sdk/atomic.json
+python3 scripts/verify.py --wallet examples/sdk/atomic.json "$d/Ordinary.lean"
+.lake/build/bin/wallet --viem --certificate "$d/Control.lean" examples/viem/method-not-found.json
+python3 scripts/verify.py --viem examples/viem/method-not-found.json "$d/Control.lean"
+```
+
+[Recording.evidence](Wallet/Recording.lean)证明后续轮询保留已观察到的回执，
+终态报告不能再改写。要求原子性的批次必须有连续的上链位置，不能部分回滚。
+确认后，每个调用恰好对应一行成功的上链记录。逐笔降级
+要求方法明确不可用、客户端显式允许且没有必选能力。记录中的逐笔交易哈希
+对应提交位置，不能证明交易已上链。[交换回执顺序](examples/swapped-receipts.json)
+会导致 `status_or_receipts` 错误，无法生成证书。
+
+Viem 的[对照组](examples/viem/method-not-found.json)仅在第一次调用钱包方法时
+注入 −32601，后续交易仍由 Viem 提交给 Anvil。
+[直连记录](examples/viem/anvil.json)实际收到 −32602，调用 0 和 2 成功，
+调用 1 回滚。
+
+```sh
+d=$(mktemp -d)
+.lake/build/bin/wallet --viem --certificate "$d/Blocked.lean" examples/viem/anvil.json || test "$?" -eq 1
+python3 scripts/verify.py --viem examples/viem/anvil.json "$d/Blocked.lean"
+```
+
+**这份直连记录生成证书时返回 1。** 证书证明执行记录一致，重试策略拒绝
+这次提交，即 `executionMatches=true`、`valid=false`。核验正确的拒绝证明
+时返回 0。若在 CI 中强制执行重试策略，须检查生成命令的退出码。执行证据
+本身不一致时不会生成证书。
+
+[FallbackRun.evidence](Wallet/Retry.lean)把位于不同位置的相同请求与它们各自
+的上链交易和 SDK 回执相连，证明哪些位置确实提交成功、状态 600 同时具备
+成功和回滚回执、在这两类错误中只有 −32601 能通过策略。两种情况都不会产生
+原生确认。此 SDK 模型要求完成全部逐笔提交、链保持稳定、显式允许降级，
+且没有升级或扩展能力。
+
+三条 L5 路径的信任边界各不相同。普通钱包模式信任上链日志中的归属，缺少
+执行帧时无法发现静默调用被改写。两条 Anvil 路径都依赖完整真实的本地采集、
+合约身份和指定跟踪器的约定。证书不能证明交易的链上包含性、终局性或实际
+状态改变。JSON 解码和逐字节比对在内核外执行。证书以十六进制保留完整输入，
+请按原始记录的敏感程度保管。核验器默认使用 `--evm`。长输入采用较高的
+递归深度，旧模板仍须在原深度下通过内核复验。超大记录可能超出内核资源。
+[篡改回归](tests/test_decisions.py)覆盖替换决策、修改输入、注入代码和伪造
+已提交位置。
 
 ## 检查钱包记录
 
@@ -188,12 +234,20 @@ lake exe wallet examples/partial.json
    和 [Python 独立对照](tests/test_cli.py)。除八份示例外，还覆盖能力协商、
    回退条件、三次调用各前缀的全部连续分组及成败组合、多轮查询和格式错误。
 
+运行 `python3 tests/test_issuance.py` 可做更全面的离线检查。程序对 2,519 份
+生成记录逐一检查文件创建和退出码，独立重建每份已生成的证明，并按阶段、
+降级决策、能力模式与 RPC 错误分组，每组取一个样本交给内核复验。
+[实际 SDK 回放](integration/evm/README.zh-CN.md)另行检查执行记录一致的
+Viem 调用，其中包括被策略拒绝的重试。
+
 可选的 SDK 回放使用 Node 22 以上版本和锁定版本的
 [Viem](https://www.npmjs.com/package/viem/v/2.58.15)，只有安装依赖时需要访问包仓库。
 
 ```sh
 npm ci --ignore-scripts --no-audit --no-fund
 node tests/viem.mjs
+# 可选，逐份复验 14 组 SDK 记录
+node tests/viem.mjs --certificates
 ```
 
 [内存模拟提供方](tests/viem.mjs)使用八条原生记录核对 SDK 请求参数、

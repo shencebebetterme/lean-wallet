@@ -1,4 +1,6 @@
 import Wallet.Evidence
+import Wallet.Recording
+import Wallet.Retry
 
 namespace Wallet.Evm.Certificate
 
@@ -49,14 +51,16 @@ private def inclusion (r : Inclusion) : String :=
 private def fallback (f : Fallback) : String :=
   mk "Fallback" [toString f.chain, many (fun t => mk "Tx" [reprStr t.sender, payload t.payload]) f.sent]
 
+private def signed (n : Int) : String := "(" ++ toString n ++ ")"
+
 private def reply : Reply → String
   | .accepted id => "(Wallet.Reply.accepted " ++ reprStr id ++ ")"
-  | .fault code => "(Wallet.Reply.fault " ++ reprStr code ++ ")"
+  | .fault code => "(Wallet.Reply.fault " ++ signed code ++ ")"
   | .timeout => "Wallet.Reply.timeout"
 
 private def trace (t : Trace) : String :=
   mk "Trace" [context t.ctx, batch t.batch, reply t.reply, many report t.reports,
-    opt reprStr t.lookupFault, many inclusion t.journal, opt fallback t.fallback]
+    opt signed t.lookupFault, many inclusion t.journal, opt fallback t.fallback]
 
 private def position (p : Position) : String :=
   mk "Position" [reprStr p.blockHash, toString p.blockNumber, reprStr p.txHash, toString p.txIndex]
@@ -90,9 +94,12 @@ private def wireHex (raw : ByteArray) : String := Id.run do
     out := (out.push (byte.toNat / 16).digitChar).push (byte.toNat % 16).digitChar
   return out
 
+/-- The kernel needs more recursion for the 3466-character Multicall
+envelope in the live dynamic-length sweep. Keep existing short proofs stable. -/
 def render (raw : ByteArray) (x : Capture) : String :=
+  let depth := if x.transactions.any (fun tx => tx.input.utf8ByteSize > 1536) then 65536 else 10000
   "import Wallet.Evidence\nopen Wallet Wallet.Evm\n" ++
-  "set_option maxRecDepth 10000\nset_option maxHeartbeats 4000000\n" ++
+  s!"set_option maxRecDepth {depth}\nset_option maxHeartbeats 4000000\n" ++
   "-- json-utf8-hex " ++ wireHex raw ++ "\n" ++
   "def sample : Capture := " ++ mk "Capture" [trace x.trace, many transaction x.transactions] ++ "\n" ++
   "theorem accepted : sample.valid = true := by\n" ++
@@ -110,6 +117,50 @@ def render (raw : ByteArray) (x : Capture) : String :=
   many (opt reprStr) x.trace.transactionByCall ++ " := by\n" ++
   "  refine ⟨Capture.evidence accepted, ?_⟩\n" ++
   "  simp only [Capture.confirmed, Trace.transactionByCall, Trace.confirmed, accepted, Capture.trace_valid accepted]\n" ++
+  "  decide +kernel\n#print axioms certified\n"
+
+private def walletDecision (d : Trace.Decision) : String :=
+  mk "Trace.Decision" [toString d.valid, toString d.confirmed, reprStr d.phase, reprStr d.fallback,
+    opt signed d.rpcError, reprStr d.atomicCapability, toString d.calls, toString d.polls,
+    toString d.receipts, many (opt reprStr) d.transactionByCall, opt reprStr d.reason]
+
+def renderWallet (raw : ByteArray) (x : Recording) : String :=
+  "import Wallet.Recording\nopen Wallet\n" ++
+  "set_option maxRecDepth 10000\nset_option maxHeartbeats 4000000\n" ++
+  "-- json-utf8-hex " ++ wireHex raw ++ "\n" ++
+  "def sample : Recording := " ++ mk "Recording" [trace x.trace, many reprStr x.serialHashes] ++ "\n" ++
+  "theorem accepted : sample.valid = true := by decide +kernel\n" ++
+  "theorem certified : sample.Evidence ∧ sample.trace.decision =\n    " ++
+    walletDecision x.trace.decision ++ " := by\n" ++
+  "  exact ⟨Recording.evidence accepted, by decide +kernel⟩\n#print axioms certified\n"
+
+private def sdkReport (r : SdkReport) : String :=
+  let row := fun (p : String × Bool) => "(" ++ reprStr p.1 ++ ", " ++ toString p.2 ++ ")"
+  mk "SdkReport" [toString r.chain, toString r.atomic, extension r.label, toString r.code,
+    many row r.receipts]
+
+private def sdkDecision (d : FallbackRun.Decision) : String :=
+  mk "FallbackRun.Decision" [toString d.valid, toString d.confirmed, toString d.executionMatches,
+    signed d.rpcError, toString d.sdkStatus, reprStr d.phase, reprStr d.fallback,
+    many (opt reprStr) d.transactionByCall, many toString d.observedCommitted, opt reprStr d.reason]
+
+def renderViem (raw : ByteArray) (x : FallbackRun) : String :=
+  let run := mk "FallbackRun" [batch x.batch, signed x.code, extension x.message, toString x.optIn,
+    fallback x.plan, many reprStr x.hashes, reprStr x.id, sdkReport x.pending, sdkReport x.final,
+    many transaction x.transactions]
+  "import Wallet.Retry\nopen Wallet Wallet.Evm\n" ++
+  "set_option maxRecDepth 10000\nset_option maxHeartbeats 4000000\n" ++
+  "-- json-utf8-hex " ++ wireHex raw ++ "\n" ++
+  "def sample : FallbackRun := " ++ run ++ "\n" ++
+  "theorem executed : sample.executionMatches = true := by decide +kernel\n" ++
+  "theorem policy : sample.valid = " ++ toString x.valid ++ " := by\n" ++
+  "  rw [Bool.eq_iff_iff, FallbackRun.policy_iff executed]\n" ++
+  "  decide +kernel\n" ++
+  "theorem certified : sample.Evidence ∧ sample.decision =\n    " ++
+    sdkDecision x.decision ++ " := by\n" ++
+  "  refine ⟨FallbackRun.evidence executed, ?_⟩\n" ++
+  "  simp only [FallbackRun.decision, policy, executed, Trace.transactionByCall,\n" ++
+  "    FallbackRun.no_native_confirmation]\n" ++
   "  decide +kernel\n#print axioms certified\n"
 
 end Wallet.Evm.Certificate

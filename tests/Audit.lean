@@ -28,6 +28,10 @@ import Lean
 #print axioms Wallet.Trace.confirmed_attribution
 #print axioms Wallet.Trace.required_origin
 #print axioms Wallet.Wire.stage_roundtrip
+#print axioms Wallet.Trace.reports_persist
+#print axioms Wallet.Trace.partial_outcomes
+#print axioms Wallet.Recording.submitted
+#print axioms Wallet.Recording.evidence
 
 #print axioms Wallet.Evm.Abi.ascii_body
 #print axioms Wallet.Evm.Capture.envelope_of
@@ -62,6 +66,8 @@ import Lean
 #print axioms Wallet.Evm.FallbackRun.no_native_confirmation
 #print axioms Wallet.Evm.FallbackRun.blocked_invalid_params
 #print axioms Wallet.Evm.FallbackRun.policy_iff
+#print axioms Wallet.Evm.FallbackRun.mixed_outcomes
+#print axioms Wallet.Evm.FallbackRun.evidence
 
 -- Also check transitive dependencies of private and generated theorems.
 open Lean in

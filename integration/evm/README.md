@@ -74,6 +74,17 @@ in both modes and dynamic calldata at word boundaries. The first three batches
 move the two counters from 0/0 to 10/6, then 10/6 again, then 18/14.
 `node integration/evm/replay.mjs --write` deliberately refreshes the fixtures.
 
+Run `node integration/evm/replay.mjs --certificates` to issue and verify
+102 proofs on fresh local captures. Each of 37 native runs produces an
+ordinary wallet proof and an EVM proof. Each of 28 complete retries produces
+a Viem proof, including the 14 blocked by policy. This also exercises the
+3,466-character Multicall payload with eight dynamic inputs. The optional
+kernel replay takes longer than the bare SDK comparison.
+
+The [ordinary trace](../../examples/sdk/atomic.json) is copied directly
+from the first native batch. The [retry control](../../examples/viem/method-not-found.json)
+retains its own mined transactions. See [offline decision checks](../../README.md#verify-ordinary-wallet-and-viem-decisions).
+
 ## When Viem makes the retry decision
 
 The runner also starts a second, independent test chain. It forwards

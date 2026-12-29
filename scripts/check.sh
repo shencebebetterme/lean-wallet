@@ -12,3 +12,4 @@ python3 tests/test_cli.py
 python3 tests/test_evm.py
 python3 tests/test_viem_evm.py
 python3 tests/test_certificates.py
+python3 tests/test_decisions.py

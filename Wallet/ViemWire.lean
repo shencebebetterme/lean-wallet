@@ -1,4 +1,4 @@
-import Wallet.Viem
+import Wallet.Retry
 import Wallet.EvmWire
 
 /-! Viem SDK reports and fallback observations are separate from EIP-5792
@@ -36,12 +36,12 @@ def viem (j : Json) : Read FallbackRun := do
 
 def viemVerdict (x : FallbackRun) : Json :=
   if x.executionMatches then
-    Json.mkObj [("valid", toJson x.valid), ("confirmed", toJson x.trace.confirmed),
-      ("executionMatches", .bool true), ("rpcError", toJson x.code), ("sdkStatus", toJson x.final.code),
-      ("phase", .str (if x.valid then "serial_submitted" else "fallback_blocked")),
-      ("fallback", .str (if x.valid then "observed" else "blocked")),
-      ("transactionByCall", .arr #[]), ("observedCommitted", toJson x.view.committed),
-      ("reason", if x.valid then .null else .str "serial_fallback")]
+    let d := x.decision
+    Json.mkObj [("valid", toJson d.valid), ("confirmed", toJson d.confirmed),
+      ("executionMatches", toJson d.executionMatches), ("rpcError", toJson d.rpcError),
+      ("sdkStatus", toJson d.sdkStatus), ("phase", toJson d.phase),
+      ("fallback", toJson d.fallback), ("transactionByCall", toJson d.transactionByCall),
+      ("observedCommitted", toJson d.observedCommitted), ("reason", toJson d.reason)]
   else
     Json.mkObj [("valid", .bool false), ("confirmed", .bool false), ("phase", .str "invalid"),
       ("fallback", .str "blocked"), ("executionMatches", .bool false), ("transactionByCall", .arr #[]),

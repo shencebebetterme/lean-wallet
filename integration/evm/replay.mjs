@@ -7,9 +7,12 @@ import { fileURLToPath } from 'node:url'
 import {
   decodeEventLog, decodeFunctionResult, encodeFunctionData, numberToHex,
 } from 'viem'
+import { verifyCapture } from '../verify.mjs'
 import { capture, captureFallback, compileContract, deploy, withAnvil } from './local.mjs'
 
-assert(process.argv.length === 2 || (process.argv.length === 3 && process.argv[2] === '--write'))
+assert(process.argv.length === 2 || (process.argv.length === 3 &&
+  ['--write', '--certificates'].includes(process.argv[2])))
+const certify = process.argv[2] === '--certificates'
 const write = process.argv[2] === '--write'
 const cli = fileURLToPath(new URL('../../.lake/build/bin/wallet', import.meta.url))
 
@@ -110,11 +113,18 @@ await withAnvil({ chainId: 31337 }, async local => {
     const txFor = i => txs[atomic ? 0 : i].transaction.hash
     assert.deepEqual(observed.transactionByCall, observed.confirmed ? slots.map(txFor) : [])
     assert.deepEqual(await state(), next)
-    assert.equal(check(result.trace, false).phase, phase)
+    const ordinary = check(result.trace, false)
+    assert.equal(ordinary.phase, phase)
+    if (certify) {
+      verifyCapture('wallet', result.trace, ordinary)
+      verifyCapture('evm', result, observed)
+      console.log('Verified wallet and EVM certificates for native batch', batches)
+    }
     transactionCount += txs.length
     calls += slots.length
     if (name) {
       golden(name, result)
+      if (name === 'atomic') golden(name, result.trace, 'sdk')
       console.log(name, phase, 'state', prior.join('/'), '->', next.join('/'),
         'committed', JSON.stringify(observed.committed))
     }
@@ -189,8 +199,13 @@ await withAnvil({ chainId: 31337 }, async local => {
         counter += 3n * BigInt(committed.length)
         const total = await rpc('eth_call', [{ to: target, data: query }, 'latest'])
         assert.equal(BigInt(total), counter)
+        if (certify) {
+          verifyCapture('viem', record_, observed)
+          console.log('Verified Viem certificate for retry batch', batches)
+        }
         txCount += n
-        if (n === 3 && mask === 2 && !control) golden('anvil', record_, 'viem')
+        if (n === 3 && mask === 2)
+          golden(control ? 'method-not-found' : 'anvil', record_, 'viem')
       }
     }
   }

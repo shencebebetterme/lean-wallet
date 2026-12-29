@@ -5,11 +5,15 @@ from copy import deepcopy
 from itertools import product
 import json
 import subprocess
+import sys
 
 from records import (
     CHAIN, ID, OTHER, ROOT, SENDER, advertised, fault, fixtures, journal, pair,
     report, request, serial, trace,
 )
+
+sys.path.insert(0, str(ROOT / "scripts"))
+from verify import project
 
 CLI = ROOT / ".lake/build/bin/wallet"
 BOOL = (False, True)
@@ -52,7 +56,11 @@ class Runner:
         assert not p.stderr, p.stderr
         for (line, phase, extra), out in zip(self.queue, p.stdout.splitlines(), strict=True):
             try:
-                check(json.loads(out), phase, extra)
+                result = json.loads(out)
+                check(result, phase, extra)
+                if phase not in EXIT:
+                    _, reconstructed = project(line.encode(), "wallet")
+                    assert result == reconstructed, (result, reconstructed)
             except Exception:
                 print("Failed record", line)
                 raise

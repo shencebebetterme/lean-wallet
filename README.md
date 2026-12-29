@@ -62,12 +62,65 @@ returns 0 with `verified`, 1 for a mismatch or failed proof, and 2 for bad
 input or invocation. Even appending a newline to valid JSON gives exit 1
 and `certificate_mismatch` on stderr with the old certificate.
 
-This L5 claim covers the native `--evm` profile. The JSON decoders and exact
-byte comparison are trusted outside the kernel. The certificate contains
-the entire input in hex, so protect it like the original. Authenticity,
-complete traces, contract identity, inclusion, finality and state changes
-remain external assumptions. The journal and `--viem` paths have L4 replay
-coverage and do not issue certificates.
+## Verify ordinary wallet and Viem decisions
+
+The [ordinary recording](examples/sdk/atomic.json) is the exact wallet
+part of the first Viem and Anvil execution above. The adapter records
+the request, two status polls and their inclusion journal.
+
+```sh
+d=$(mktemp -d)
+.lake/build/bin/wallet --certificate "$d/Ordinary.lean" examples/sdk/atomic.json
+python3 scripts/verify.py --wallet examples/sdk/atomic.json "$d/Ordinary.lean"
+.lake/build/bin/wallet --viem --certificate "$d/Control.lean" examples/viem/method-not-found.json
+python3 scripts/verify.py --viem examples/viem/method-not-found.json "$d/Control.lean"
+```
+
+[Recording.evidence](Wallet/Recording.lean) proves that observed receipts
+persist between polls and a terminal report cannot change. A required
+atomic batch has contiguous journal positions and excludes partial reverts.
+Confirmation attributes every call to exactly one successful journal row. Serial fallback
+requires explicit unavailability, opt-in and no required capabilities.
+Its separate transaction hashes preserve submission positions and do not
+establish inclusion. A [swapped receipt](examples/swapped-receipts.json)
+fails with `status_or_receipts` and cannot produce a certificate.
+
+The Viem [control](examples/viem/method-not-found.json) substitutes a
+−32601 response only for the initial wallet method. Viem still submits
+the transactions to Anvil. The [direct run](examples/viem/anvil.json)
+instead received −32602. It commits slots 0 and 2 and reverts slot 1.
+
+```sh
+d=$(mktemp -d)
+.lake/build/bin/wallet --viem --certificate "$d/Blocked.lean" examples/viem/anvil.json || test "$?" -eq 1
+python3 scripts/verify.py --viem examples/viem/anvil.json "$d/Blocked.lean"
+```
+
+**The issue command returns 1 on this direct run.** It writes a proof of the
+observed execution and the policy rejection with `executionMatches=true`
+and `valid=false`. The verifier returns 0 for a correct rejection proof.
+Keep checking the issue command's exit code when enforcing retry policy.
+A mismatched execution never produces a certificate.
+
+[FallbackRun.evidence](Wallet/Retry.lean) binds identical requests at distinct
+positions to their mined transactions and SDK receipts. It proves which
+slots committed, that status 600 requires both receipt outcomes, and that
+only the −32601 case passes policy within this profile. Neither case has
+native confirmation. The supported SDK profile requires complete serial
+submission, a stable chain, explicit opt-in, no upgrades and no extensions.
+
+All three L5 paths have distinct trust boundaries. The ordinary path trusts
+the journal's attribution. It cannot detect a changed silent call without
+execution frames. The two Anvil paths trust a complete, authentic local
+capture, the contract identity and the specified tracer conventions. No
+certificate establishes chain inclusion, finality or the real state change.
+JSON decoding and exact byte comparison are outside the kernel. Protect
+certificates like their source recordings because they contain the full
+input in hex. The verifier defaults to `--evm`. Longer calldata now gets a
+higher recursion budget. An earlier exact EVM template must still pass at
+its original budget. Very large captures may exceed kernel resources.
+The [tamper tests](tests/test_decisions.py) cover substituted decisions,
+altered inputs, untrusted code and wrong reported commitments.
 
 ## Check a wallet recording
 
@@ -217,12 +270,21 @@ journal row. Tentative events can still occur in debug frames.
    matrices, all contiguous splits and outcome assignments for prefixes
    of three calls, polling histories and malformed fields.
 
+For a slower offline sweep, run `python3 tests/test_issuance.py`.
+It exercises file creation and exit codes on 2,519 generated inputs,
+compares each issued proof against an independent reconstruction and
+rechecks a witness per distinct phase, fallback decision, capability mode
+and RPC error. The [live SDK suite](integration/evm/README.md) checks
+matching Viem executions, including rejected retries.
+
 Optional SDK replay with Node 22+ uses the pinned [Viem](https://www.npmjs.com/package/viem/v/2.58.15)
 dependency. Only dependency installation needs registry access.
 
 ```sh
 npm ci --ignore-scripts --no-audit --no-fund
 node tests/viem.mjs
+# Optional kernel replay for all 14 SDK traces
+node tests/viem.mjs --certificates
 ```
 
 The [in-memory provider](tests/viem.mjs) checks SDK request parameters,

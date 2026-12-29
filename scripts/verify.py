@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Bind a wallet EVM certificate to its raw recording and check a private reconstruction."""
+"""Bind a wallet, EVM or Viem certificate to its raw recording and check a private reconstruction."""
 import argparse
 import json
 from pathlib import Path
@@ -84,34 +84,140 @@ def report(row):
               "Wallet.Stage." + STAGES[r["status"]], many(r.get("receipts", []), receipt))
 
 
-def call(c):
-    if c.get("capabilities"):
-        raise ValueError("the EVM profile excludes requested extensions")
-    payload = mk("Payload", opt(c.get("to"), octets), opt(c.get("data"), octets),
-                 opt(c.get("value"), qty))
-    return mk("Call", payload, "[]")
+def signed(value):
+    if type(value) is not int:
+        raise ValueError("expected integer")
+    return f"({value})"
+
+
+def payload(c):
+    return mk("Payload", opt(c.get("to"), octets), opt(c.get("data"), octets),
+              opt(c.get("value"), qty))
+
+
+def wants(body):
+    items = body.get("capabilities", {})
+    return many(sorted(items), lambda k: mk("Capability", extension(k), flag(items[k].get("optional", False))))
+
+
+def batch(b):
+    def call(c):
+        return mk("Call", payload(c), wants(c))
+
+    return mk("Batch", qty(b["chainId"]), octets(b["from"]), opt(b.get("id"), octets),
+              flag(b["atomicRequired"]), wants(b), many(b["calls"], call))
+
+
+def serial(record):
+    if "fallback" not in record:
+        return None, []
+    plan = record["fallback"]
+    chain = qty(plan["network"]["response"]["result"])
+    hashes, sent = [], []
+    for pair in plan["transactions"]:
+        tx, = pair["request"]["params"]
+        if "chainId" in tx and qty(tx["chainId"]) != chain:
+            raise ValueError("wrong serial chain")
+        sent.append(mk("Tx", octets(tx["from"]), payload(tx)))
+        hashes.append(pair["response"]["result"].lower())
+    if len(set(hashes)) != len(hashes):
+        raise ValueError("repeated serial hash")
+    return mk("Fallback", chain, "[" + ", ".join(sent) + "]"), hashes
+
+
+def discovery(response, chain):
+    table = response.get("result", {})
+    selected = [item for key, item in table.items() if qty(key) == qty(chain)]
+    label = selected[0].get("atomic", {}).get("status", "absent") if selected else "absent"
+    if label not in ("absent", "supported", "unsupported", "ready"):
+        raise ValueError("unknown atomic mode")
+    names = [name for key in sorted(table, reverse=True) if qty(key) in ("0", qty(chain))
+             for name in sorted(table[key], reverse=True)
+             if name != "atomic" and table[key][name]["supported"]]
+    return mk("Discovery", flag(bool(selected)), "Wallet.Atomic." + label, many(names, extension)), label
 
 
 def trace(t):
+    """Reproject all typed recording fields and derive the ordinary CLI verdict."""
     b, = t["send"]["request"]["params"]
-    evidence = t["evidence"]
-    if (evidence["upgrade"] != "idle" or b.get("capabilities") or "fallback" in t):
-        raise ValueError("expected a native EVM trace")
-    table = t["capabilities"]["response"]["result"]
-    selected, = [cfg for key, cfg in table.items() if qty(key) == qty(b["chainId"])]
-    mode = {"supported": "Wallet.Atomic.supported",
-            "unsupported": "Wallet.Atomic.unsupported"}[selected["atomic"]["status"]]
-    names = [name for key in sorted(table, reverse=True) if qty(key) in ("0", qty(b["chainId"]))
-             for name in sorted(table[key], reverse=True)
-             if name != "atomic" and table[key][name]["supported"]]
-    context = mk("Context", mk("Discovery", "true", mode, many(names, extension)),
-                 "Wallet.Upgrade.idle", many(evidence["priorIds"], octets),
-                 flag(t.get("allowFallback", False)))
-    batch = mk("Batch", qty(b["chainId"]), octets(b["from"]), opt(b["id"], octets),
-               flag(b["atomicRequired"]), "[]", many(b["calls"], call))
-    reply = "(Wallet.Reply.accepted " + octets(t["send"]["response"]["result"]["id"]) + ")"
-    return mk("Trace", context, batch, reply, many(t["polls"], report), "none",
-              many(evidence["journal"], inclusion), "none")
+    e = t["evidence"]
+    found, mode = discovery(t["capabilities"]["response"], b["chainId"])
+    upgrade = e["upgrade"]
+    if upgrade not in ("idle", "completed", "declined"):
+        raise ValueError("unknown upgrade")
+    allow = t.get("allowFallback", False)
+    context = mk("Context", found, "Wallet.Upgrade." + upgrade, many(e["priorIds"], octets), flag(allow))
+    plan, hashes = serial(t)
+    send = t["send"].get("response", {})
+    code = send.get("error", {}).get("code")
+    lookup = None
+    polls = []
+    for pair in t["polls"]:
+        if "error" in pair["response"]:
+            lookup = pair["response"]["error"]["code"]
+        else:
+            polls.append(pair)
+    if t["send"].get("timeout"):
+        reply = "Wallet.Reply.timeout"
+        phase = "timeout"
+    elif code is not None:
+        reply = "(Wallet.Reply.fault " + signed(code) + ")"
+        phase = "serial_submitted" if plan is not None else "rpc_error"
+    else:
+        reply = "(Wallet.Reply.accepted " + octets(send["result"]["id"]) + ")"
+        phase = "submitted"
+        if polls:
+            stage = polls[-1]["response"]["result"]["status"]
+            phase = {100: "pending", 200: "confirmed", 400: "offchain_failure",
+                     500: "reverted", 600: "partial_revert"}[stage]
+        if lookup is not None:
+            phase = "lookup_error"
+    sample = mk("Trace", context, batch(b), reply, many(polls, report), opt(lookup, signed),
+                many(e["journal"], inclusion), "none" if plan is None else "(some " + plan + ")")
+    features = [cfg for item in [b, *b["calls"]] for cfg in item.get("capabilities", {}).values()]
+    eligible = (code in (-32601, 4200) and allow and not b["atomicRequired"] and upgrade == "idle"
+                and b.get("id") not in e["priorIds"] and all(c.get("optional", False) for c in features))
+    fallback = "observed" if plan is not None else "eligible" if eligible else "blocked"
+    confirmed = phase == "confirmed"
+    assigned = []
+    if confirmed:
+        receipts = []
+        for row in e["journal"]:
+            r = row["receipt"]
+            if r["status"] != "0x1":
+                raise ValueError("reverted receipt on a confirmed call")
+            receipts.append(receipt(r))
+            for slot in row["callIndices"]:
+                if slot != len(assigned):
+                    raise ValueError("incorrect call slot")
+                assigned.append(r["transactionHash"].lower())
+        if (len(assigned) != len(b["calls"]) or
+                receipts != list(map(receipt, polls[-1]["response"]["result"]["receipts"]))):
+            raise ValueError("confirmation disagrees with journal")
+    result = dict(valid=True, confirmed=confirmed, phase=phase, fallback=fallback,
+                  rpcError=lookup if code is None else code, atomicCapability=mode, calls=len(b["calls"]),
+                  polls=len(polls), receipts=len(e["journal"]), transactionByCall=assigned, reason=None)
+    return sample, hashes, result
+
+
+def project_wallet(raw, doc):
+    typed, hashes, d = trace(doc)
+    sample = mk("Recording", typed, many(hashes, octets))
+    decision = mk("Trace.Decision", flag(d["valid"]), flag(d["confirmed"]),
+                  json.dumps(d["phase"]), json.dumps(d["fallback"]), opt(d["rpcError"], signed),
+                  "Wallet.Atomic." + d["atomicCapability"], count(d["calls"]), count(d["polls"]),
+                  count(d["receipts"]), many(d["transactionByCall"], lambda h: opt(h, octets)), "none")
+    source = (
+        "import Wallet.Recording\nopen Wallet\n"
+        "set_option maxRecDepth 10000\nset_option maxHeartbeats 4000000\n"
+        f"-- json-utf8-hex {raw.hex()}\n"
+        f"def sample : Recording := {sample}\n"
+        "theorem accepted : sample.valid = true := by decide +kernel\n"
+        "theorem certified : sample.Evidence ∧ sample.trace.decision =\n"
+        f"    {decision} := by\n"
+        "  exact ⟨Recording.evidence accepted, by decide +kernel⟩\n#print axioms certified\n"
+    )
+    return source.encode(), d
 
 
 def position(p, key="transactionHash"):
@@ -201,16 +307,20 @@ def outcome(batch, rows):
                 logOwners=owners, confirmed=confirmed, transactionByCall=hashes if confirmed else [])
 
 
-def project(raw):
-    doc = json.loads(raw.decode("utf-8"), object_pairs_hook=obj)
+def project_evm(raw, doc):
     rows = doc["execution"]["transactions"]
     batch, = doc["trace"]["send"]["request"]["params"]
-    sample = mk("Capture", trace(doc["trace"]), many(rows, transaction))
+    typed, _, ordinary = trace(doc["trace"])
+    sample = mk("Capture", typed, many(rows, transaction))
     out = outcome(batch, rows)
+    if any(ordinary[k] != out[k] for k in ("confirmed", "transactionByCall")):
+        raise ValueError("wallet and execution disagree")
+    out.update(ordinary)
     hashes = many(out["transactionByCall"], lambda value: opt(value, octets))
+    depth = 65536 if any(len(r["transaction"]["input"]) > 1536 for r in rows) else 10000
     source = (
         "import Wallet.Evidence\nopen Wallet Wallet.Evm\n"
-        "set_option maxRecDepth 10000\nset_option maxHeartbeats 4000000\n"
+        f"set_option maxRecDepth {depth}\nset_option maxHeartbeats 4000000\n"
         f"-- json-utf8-hex {raw.hex()}\n"
         f"def sample : Capture := {sample}\n"
         "theorem accepted : sample.valid = true := by\n"
@@ -232,6 +342,93 @@ def project(raw):
     return source.encode(), out
 
 
+def sdk_report(r):
+    def row(item):
+        ok = {"success": True, "reverted": False}[item["status"]]
+        return "(" + octets(item["transactionHash"]) + ", " + flag(ok) + ")"
+
+    return mk("SdkReport", count(r["chainId"]), flag(r["atomic"]), extension(r["status"]),
+              count(r["statusCode"]), many(r["receipts"], row))
+
+
+def project_viem(raw, doc):
+    b, = doc["send"]["request"]["params"]
+    error = doc["send"]["response"]["error"]
+    code = error["code"]
+    if code not in (-32601, -32602) or not doc["allowFallback"] or b["atomicRequired"]:
+        raise ValueError("unsupported retry profile")
+    plan, hashes = serial(doc)
+    rows = doc["execution"]["transactions"]
+    sdk = doc["sdk"]
+    sample = mk("FallbackRun", batch(b), signed(code), extension(error["message"]),
+                flag(doc["allowFallback"]), plan, many(hashes, octets), octets(sdk["id"]),
+                sdk_report(sdk["pending"]), sdk_report(sdk["final"]), many(rows, transaction))
+    if (hashes != [r["transaction"]["hash"].lower() for r in rows] or
+            hashes != [r["receipt"]["transactionHash"].lower() for r in rows]):
+        raise ValueError("submitted and mined transaction order differ")
+    chain = int(b["chainId"], 16)
+    actual_id = b"".join(bytes.fromhex(h[2:]) for h in hashes)
+    actual_id += chain.to_bytes(32, "big") + bytes.fromhex("5792" * 16)
+    if sdk["id"].lower() != "0x" + actual_id.hex():
+        raise ValueError("synthetic ID mismatch")
+    # Derive the SDK report from the mined evidence, independently of the
+    # retry policy and the status label in the input transcript.
+    committed = outcome(b, rows)["committed"]
+    status = 200 if len(committed) == len(rows) else 600 if committed else 500
+    actual = dict(chainId=chain, atomic=False, statusCode=status,
+                  status="success" if status == 200 else "failure",
+                  receipts=[dict(transactionHash=h, status="success" if i in committed else "reverted")
+                            for i, h in enumerate(hashes)])
+    pending = dict(chainId=chain, atomic=False, statusCode=100, status="pending", receipts=[])
+    if (sdk_report(sdk["final"]) != sdk_report(actual) or
+            sdk_report(sdk["pending"]) != sdk_report(pending)):
+        raise ValueError("SDK report mismatch")
+    allowed = code == -32601
+    phase = "serial_submitted" if allowed else "fallback_blocked"
+    fallback = "observed" if allowed else "blocked"
+    reason = None if allowed else "serial_fallback"
+    decision = mk("FallbackRun.Decision", flag(allowed), "false", "true", signed(code), count(status),
+                  json.dumps(phase), json.dumps(fallback), "[]", many(committed, count),
+                  opt(reason, json.dumps))
+    out = dict(valid=allowed, confirmed=False, executionMatches=True, rpcError=code, sdkStatus=status,
+               phase=phase, fallback=fallback, transactionByCall=[], observedCommitted=committed,
+               reason=reason)
+    source = (
+        "import Wallet.Retry\nopen Wallet Wallet.Evm\n"
+        "set_option maxRecDepth 10000\nset_option maxHeartbeats 4000000\n"
+        f"-- json-utf8-hex {raw.hex()}\n"
+        f"def sample : FallbackRun := {sample}\n"
+        "theorem executed : sample.executionMatches = true := by decide +kernel\n"
+        f"theorem policy : sample.valid = {flag(allowed)} := by\n"
+        "  rw [Bool.eq_iff_iff, FallbackRun.policy_iff executed]\n"
+        "  decide +kernel\n"
+        "theorem certified : sample.Evidence ∧ sample.decision =\n"
+        f"    {decision} := by\n"
+        "  refine ⟨FallbackRun.evidence executed, ?_⟩\n"
+        "  simp only [FallbackRun.decision, policy, executed, Trace.transactionByCall,\n"
+        "    FallbackRun.no_native_confirmation]\n"
+        "  decide +kernel\n#print axioms certified\n"
+    )
+    return source.encode(), out
+
+
+def project(raw, mode="evm"):
+    doc = json.loads(raw.decode("utf-8"), object_pairs_hook=obj)
+    return {"wallet": project_wallet, "viem": project_viem, "evm": project_evm}[mode](raw, doc)
+
+
+def compatible_template(mode, candidate, rebuilt):
+    """The first EVM release used a fixed recursion budget on all inputs.
+    Reconstruct that exact version on request. Only constants are substituted
+    and the original budget must still suffice for the kernel check.
+    """
+    header = b"import Wallet.Evidence\nopen Wallet Wallet.Evm\nset_option maxRecDepth "
+    old, current = header + b"10000\n", header + b"65536\n"
+    if mode == "evm" and rebuilt.startswith(current) and candidate.startswith(old):
+        return old + rebuilt[len(current):]
+    return rebuilt
+
+
 def verify(args):
     raw = args.recording.read_bytes()
     supplied = args.certificate.read_bytes()
@@ -239,17 +436,23 @@ def verify(args):
         snapshot = Path(temp) / "Raw.json"
         generated = Path(temp) / "Generated.lean"
         snapshot.write_bytes(raw)
-        result = subprocess.run([EXE, "--evm", "--certificate", generated, snapshot],
+        options = [] if args.mode == "wallet" else ["--" + args.mode]
+        result = subprocess.run([EXE, *options, "--certificate", generated, snapshot],
                                 cwd=ROOT, capture_output=True)
         if result.returncode == 2:
             print("invalid_recording", result.stdout.decode(errors="replace").strip(), file=sys.stderr)
             return 2
-        if result.returncode or supplied != generated.read_bytes():
+        if (not generated.is_file() or
+                supplied != compatible_template(args.mode, supplied, generated.read_bytes())):
             print("certificate_mismatch", file=sys.stderr)
             return 1
-        source, out = project(raw)
-        report = json.loads(result.stdout)
-        if supplied != source or not report["valid"] or any(report[k] != v for k, v in out.items()):
+        source, out = project(raw, args.mode)
+        source = compatible_template(args.mode, supplied, source)
+        report = json.loads(result.stdout, object_pairs_hook=obj)
+        # Serial retries rejected by policy still produce a proof of rejection.
+        # Compare the complete typed verdict, including booleans versus numbers.
+        if (supplied != source or result.returncode != int(not out["valid"]) or
+                json.dumps(report, sort_keys=True) != json.dumps(out, sort_keys=True)):
             print("projection_mismatch", file=sys.stderr)
             return 1
         # Compile only our own reconstruction. No user-supplied path is given to Lean.
@@ -262,13 +465,17 @@ def verify(args):
                 set(axioms[1].split(", ")) - {"propext", "Classical.choice", "Quot.sound"}):
             print("kernel_rejected", proof.stdout, proof.stderr, file=sys.stderr)
             return 1
-        print(f"verified mode=evm phase={report['phase']} bytes={len(raw)}")
+        print(f"verified mode={args.mode} phase={report['phase']} bytes={len(raw)}")
         print(proof.stdout.strip())
         return 0
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    modes = parser.add_mutually_exclusive_group()
+    for mode in ("wallet", "viem", "evm"):
+        modes.add_argument("--" + mode, dest="mode", action="store_const", const=mode)
+    parser.set_defaults(mode="evm")
     parser.add_argument("recording", type=Path)
     parser.add_argument("certificate", type=Path)
     try:

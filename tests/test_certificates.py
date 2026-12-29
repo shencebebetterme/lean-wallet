@@ -5,7 +5,7 @@ import subprocess
 import sys
 import tempfile
 
-from test_evm import CLI, SAMPLES
+from test_evm import CLI, SAMPLES, multicall
 
 if not __debug__:
     raise RuntimeError("tests require assertions")
@@ -30,8 +30,8 @@ with tempfile.TemporaryDirectory(prefix="wallet-test-") as directory:
     root = Path(directory)
     fresh = root / "NotIssued.lean"
     run(1, CLI, "--evm", "--certificate", fresh, INVALID)
-    run(2, CLI, "--certificate", fresh, "examples/atomic.json")
-    run(2, CLI, "--viem", "--certificate", fresh, "examples/viem/anvil.json")
+    run(2, CLI, "--certificate", fresh, ATOMIC)
+    run(2, CLI, "--viem", "--certificate", fresh, ATOMIC)
     assert not fresh.exists()
     drift = root / "Drift.json"
     drift.write_bytes(ATOMIC.read_bytes() + b"\xff")
@@ -53,6 +53,27 @@ with tempfile.TemporaryDirectory(prefix="wallet-test-") as directory:
         assert cert.read_bytes() == source
         drift.write_bytes(path.read_bytes() + b"\n")
         mismatch(drift, cert)
+
+    # Synthetic length stress. The previous release used a smaller recursion
+    # budget. A proof that passed with that exact template remains replayable.
+    medium = json.loads(ATOMIC.read_bytes())
+    calls = medium["trace"]["send"]["request"]["params"][0]["calls"]
+    tx = medium["execution"]["transactions"][0]
+    calls[-1]["data"] += "00" * 256
+    tx["transaction"]["input"] = tx["frame"]["input"] = multicall(calls)
+    tx["frame"]["calls"][-1]["input"] = calls[-1]["data"]
+    assert len(tx["transaction"]["input"]) == 1546
+    drift.write_text(json.dumps(medium))
+    current = root / "Extended.lean"
+    run(0, CLI, "--evm", "--certificate", current, drift)
+    source = current.read_bytes()
+    assert source.count(b"maxRecDepth 65536") == 1
+    legacy = root / "Legacy.lean"
+    legacy.write_bytes(source.replace(b"maxRecDepth 65536", b"maxRecDepth 10000"))
+    run(0, *VERIFY, drift, legacy)
+    unknown = root / "Unknown.lean"
+    unknown.write_bytes(source.replace(b"maxRecDepth 65536", b"maxRecDepth 10001"))
+    mismatch(drift, unknown)
 
     cert = root / "atomic.lean"
     original = cert.read_bytes()
