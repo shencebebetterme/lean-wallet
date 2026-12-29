@@ -1,0 +1,46 @@
+import Wallet
+import Main
+import Lean
+
+#print axioms Wallet.extension_origin
+#print axioms Wallet.atomic_origin
+#print axioms Wallet.Batch.needsMet_iff
+#print axioms Wallet.accepts_required
+#print axioms Wallet.accepts_capabilities
+#print axioms Wallet.accepts_fresh
+#print axioms Wallet.mandatory_fault_iff
+#print axioms Wallet.fallback_iff
+#print axioms Wallet.Journal.indices
+#print axioms Wallet.Journal.strict_order
+#print axioms Wallet.Journal.no_gaps
+#print axioms Wallet.Journal.disjoint_rows
+#print axioms Wallet.Journal.lookup_unique
+#print axioms Wallet.history_persistent
+#print axioms Wallet.Report.partial_evidence
+#print axioms Wallet.Report.confirmed_coverage
+#print axioms Wallet.Trace.serial_safety
+#print axioms Wallet.Trace.no_downgrade
+#print axioms Wallet.Trace.no_resubmit
+#print axioms Wallet.Trace.no_batch_evidence
+#print axioms Wallet.Trace.atomic_safety
+#print axioms Wallet.Trace.confirmed_exactly_once
+#print axioms Wallet.Trace.confirmed_attribution
+#print axioms Wallet.Trace.required_origin
+#print axioms Wallet.Wire.stage_roundtrip
+
+-- Also check transitive dependencies of private and generated theorems.
+open Lean in
+run_cmd do
+  let header := (← getEnv).header
+  let mut count : Nat := 0
+  for mod in header.moduleNames, data in header.moduleData do
+    if mod.getRoot == `Wallet || mod == `Main then
+      for info in data.constants do
+        if info.isAxiom then throwError "unexpected axiom declaration {info.name}"
+        if info.isTheorem then
+          count := count + 1
+          for dep in ← collectAxioms info.name do
+            unless [``propext, ``Classical.choice, ``Quot.sound].contains dep do
+              throwError "unexpected axiom {dep} in {info.name}"
+  if count == 0 then throwError "no theorems imported"
+  logInfo m!"Audited {count} theorem declarations including generated lemmas"

@@ -1,0 +1,86 @@
+{
+  "capabilities": {
+    "request": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "method": "wallet_getCapabilities",
+      "params": [
+        "0x1111111111111111111111111111111111111111",
+        [
+          "0x2105"
+        ]
+      ]
+    },
+    "response": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "result": {
+        "0x2105": {
+          "atomic": {
+            "status": "supported"
+          }
+        }
+      }
+    }
+  },
+  "send": {
+    "request": {
+      "jsonrpc": "2.0",
+      "id": 2,
+      "method": "wallet_sendCalls",
+      "params": [
+        {
+          "version": "2.0.0",
+          "id": "0xabababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab",
+          "chainId": "0x2105",
+          "atomicRequired": true,
+          "calls": [
+            {
+              "to": "0x0202020202020202020202020202020202020202",
+              "data": "0x00ab",
+              "value": "0xa"
+            },
+            {
+              "to": "0x0303030303030303030303030303030303030303",
+              "data": "0x01ab",
+              "value": "0xb"
+            }
+          ],
+          "from": "0x1111111111111111111111111111111111111111"
+        }
+      ]
+    },
+    "response": {
+      "jsonrpc": "2.0",
+      "id": 2,
+      "result": {
+        "id": "0xabababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab"
+      }
+    }
+  },
+  "evidence": {
+    "priorIds": [],
+    "upgrade": "idle",
+    "journal": []
+  },
+  "polls": [
+    {
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 3,
+        "method": "wallet_getCallsStatus",
+        "params": [
+          "0xabababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab"
+        ]
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 3,
+        "error": {
+          "code": 5730,
+          "message": "Unknown bundle id"
+        }
+      }
+    }
+  ]
+}

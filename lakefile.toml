@@ -1,0 +1,13 @@
+name = "lean-wallet"
+version = "0.1.0"
+defaultTargets = ["Wallet", "wallet"]
+
+[leanOptions]
+warningAsError = true
+
+[[lean_lib]]
+name = "Wallet"
+
+[[lean_exe]]
+name = "wallet"
+root = "Main"

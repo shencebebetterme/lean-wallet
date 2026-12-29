@@ -1,0 +1,130 @@
+{
+  "capabilities": {
+    "request": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "method": "wallet_getCapabilities",
+      "params": [
+        "0x1111111111111111111111111111111111111111",
+        [
+          "0x2105"
+        ]
+      ]
+    },
+    "response": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "error": {
+        "code": -32601,
+        "message": "Method not found"
+      }
+    }
+  },
+  "send": {
+    "request": {
+      "jsonrpc": "2.0",
+      "id": 2,
+      "method": "wallet_sendCalls",
+      "params": [
+        {
+          "version": "2.0.0",
+          "id": "0xabababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab",
+          "chainId": "0x2105",
+          "atomicRequired": true,
+          "calls": [
+            {
+              "to": "0x0202020202020202020202020202020202020202",
+              "data": "0x00ab",
+              "value": "0xa"
+            },
+            {
+              "to": "0x0303030303030303030303030303030303030303",
+              "data": "0x01ab",
+              "value": "0xb"
+            }
+          ],
+          "from": "0x1111111111111111111111111111111111111111",
+          "capabilities": {
+            "hint": {
+              "optional": true
+            }
+          }
+        }
+      ]
+    },
+    "response": {
+      "jsonrpc": "2.0",
+      "id": 2,
+      "error": {
+        "code": -32601,
+        "message": "Method not found"
+      }
+    }
+  },
+  "evidence": {
+    "priorIds": [],
+    "upgrade": "idle",
+    "journal": []
+  },
+  "polls": [],
+  "allowFallback": true,
+  "fallback": {
+    "network": {
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 3,
+        "method": "eth_chainId",
+        "params": []
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 3,
+        "result": "0x2105"
+      }
+    },
+    "transactions": [
+      {
+        "request": {
+          "jsonrpc": "2.0",
+          "id": 4,
+          "method": "eth_sendTransaction",
+          "params": [
+            {
+              "to": "0x0202020202020202020202020202020202020202",
+              "data": "0x00ab",
+              "value": "0xa",
+              "from": "0x1111111111111111111111111111111111111111",
+              "chainId": "0x2105"
+            }
+          ]
+        },
+        "response": {
+          "jsonrpc": "2.0",
+          "id": 4,
+          "result": "0x3030303030303030303030303030303030303030303030303030303030303030"
+        }
+      },
+      {
+        "request": {
+          "jsonrpc": "2.0",
+          "id": 5,
+          "method": "eth_sendTransaction",
+          "params": [
+            {
+              "to": "0x0303030303030303030303030303030303030303",
+              "data": "0x01ab",
+              "value": "0xb",
+              "from": "0x1111111111111111111111111111111111111111",
+              "chainId": "0x2105"
+            }
+          ]
+        },
+        "response": {
+          "jsonrpc": "2.0",
+          "id": 5,
+          "result": "0x3131313131313131313131313131313131313131313131313131313131313131"
+        }
+      }
+    ]
+  }
+}

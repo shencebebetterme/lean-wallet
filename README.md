@@ -1,0 +1,172 @@
+# Lean Wallet
+
+[简体中文](README.zh-CN.md) · [Lean portfolio](https://github.com/shencebebetterme/lean-portfolio) · [EIP-5792](https://eips.ethereum.org/EIPS/eip-5792)
+
+Three calls, two receipts, one atomic batch. Which transaction covered each call?
+This Lean 4 checker replays a wallet conversation and compares it with a supplied
+inclusion journal. It also checks whether a recorded serial fallback preserved
+the batch's requirements. Everything runs offline on synthetic data.
+
+## Try it
+
+Use Elan with Lean 4.35.0 and Python 3.10+. The core suite has no external
+Lean or Python dependencies and needs no network after toolchain installation.
+
+```sh
+lake build
+lake exe wallet examples/atomic.json
+lake exe wallet examples/partial.json
+./scripts/check.sh
+```
+
+In [the atomic example](examples/atomic.json), the wallet starts at `ready`,
+completes an upgrade and returns status 100 followed by 200. The array
+`transactionByCall` contains the first transaction hash twice and the
+second hash once. The first transaction covers calls 0 and 1. The second
+covers call 2. The user-supplied journal is the source of that attribution.
+
+| Trace | What to look for |
+| --- | --- |
+| [Atomic](examples/atomic.json) | Three calls, two adjacent transactions, `confirmed=true` |
+| [Swapped receipts](examples/swapped-receipts.json) | Same hashes in the wrong order, rejected |
+| [Partial revert](examples/partial.json) | A successful prefix followed by a revert, status 600 |
+| [Required capability](examples/required-capability.json) | An optional batch hint is mandatory on one call, error 5700 |
+| [Upgrade declined](examples/rejected-upgrade.json) | Ready wallet, error 5750, no submission |
+| [Unknown bundle](examples/unknown-bundle.json) | Error 5730 after submission leaves the outcome unresolved |
+| [Fallback](examples/fallback.json) | Unsupported method, opt-in, two matching serial submissions |
+| [Unsafe fallback](examples/unsafe-fallback.json) | Same serial attempts with `atomicRequired=true`, rejected |
+
+```sh
+.lake/build/bin/wallet examples/unsafe-fallback.json
+# Expected exit 1 and reason "serial_fallback"
+```
+
+With a file the executable reads one JSON document. Without one it reads one
+document per line. Exit 0 means a consistent recording, 1 a failed model check
+and 2 malformed or unsupported input. Streaming returns the greatest exit code.
+A user refusal, a timeout or a partial revert can be valid evidence. Only
+`confirmed=true` emits a populated `transactionByCall` vector. A serial
+submission has no native batch confirmation in this model.
+
+## Standards and the chosen profile
+
+The reference is the [Final Wallet Call API](https://eips.ethereum.org/EIPS/eip-5792)
+at [this source revision](https://github.com/ethereum/EIPs/blob/5b0c8dce4bc67d34082eff7950d44be928641207/EIPS/eip-5792.md).
+The wire examples use version `2.0.0`. The checks below assume no extension
+overrides the base execution rules.
+
+* **Discovery.** The EIP scopes `atomic` to a chain. A missing advertisement
+  means no batching on that chain. An explicit `unsupported` still permits
+  sequential batching. `ready` requires an upgrade before a required atomic
+  submission. `supported` needs none. This profile uses one live query,
+  the selected chain and global `0x0` extensions with explicit `supported`
+  booleans. It rejects ambiguous global and local definitions. An unavailable
+  query supplies no native capability evidence.
+* **Request.** The EIP requires support for every mandatory extension,
+  including call-level ones. Only `optional: true` opts out. It requires a
+  supplied batch ID to be echoed and duplicate IDs to be rejected. Our
+  recording fixes one app, one explicit sender and one chain. It requires
+  nonempty calls, lowercase hex IDs of 1–4096 bytes and canonical nonzero
+  chain IDs. The minimal-hex rule takes precedence over the EIP example
+  spelling `0x01`. Data and addresses compare as bytes. Quantities follow
+  [EIP-1474](https://eips.ethereum.org/EIPS/eip-1474#quantity) with a local
+  256-bit bound. A missing value remains different from an explicit zero.
+* **Execution.** Required atomic execution must be contiguous and leave no
+  partial material effects. When `atomicRequired=false`, we allow sequential
+  execution even on capable wallets under the send method's permissive rule.
+  An atomic report always requires support or a completed upgrade. The
+  journal checks consecutive transaction indices in one block for an atomic
+  batch. This stronger, observable condition excludes cross-block bundles.
+* **Fallback.** The EIP permits serial fallback for unavailable methods. This
+  client policy additionally requires explicit opt-in, an idle upgrade state,
+  no reused app ID, no mandatory capability at either level, no atomic
+  requirement and an explicit `wallet_sendCalls` error of
+  [−32601](https://www.jsonrpc.org/specification#error_object) or
+  [4200](https://eips.ethereum.org/EIPS/eip-1193#provider-errors).
+  Timeouts, user refusal, a failed lookup or a missing discovery entry alone
+  never justify resubmission. The recorded serial transactions must have
+  identical sender, destination, data, value, order and observed chain.
+* **Errors.** The checker tests the evidence for send errors 5700, 5710,
+  5720, 5750 and 5760. It reserves 5730 for status lookups. It treats user
+  choice, authorization, size limits and provider faults as external facts.
+  A recorded −32602 never bypasses input validation. There is no priority
+  rule when multiple errors apply.
+
+## Recording contract
+
+The [wire adapter](Wallet/Wire.lean) reads a wrapper around ordinary
+[JSON-RPC 2.0](https://www.jsonrpc.org/specification) request and response
+pairs. The wrapper, journal and fallback policy are local conventions.
+
+| Field | Interpretation |
+| --- | --- |
+| `capabilities` | `wallet_getCapabilities` for the sender, optionally listing chains |
+| `send` | One `wallet_sendCalls` exchange. A lost response is represented by `timeout: true` in the pair |
+| `evidence.priorIds` | Complete previous batch IDs for the same app and sender |
+| `evidence.upgrade` | Trusted pre-submission observation of `idle`, `completed` or `declined` |
+| `evidence.journal` | Inclusions observed by the last successful poll, each with `transactionIndex`, zero-based `callIndices` and a `receipt` containing only attributed logs |
+| `polls` | Ordered `wallet_getCallsStatus` exchanges. One final error is permitted before a terminal status |
+| `allowFallback` | Explicit client authorization, default false |
+| `fallback` | Optional `eth_chainId` observation and complete successful `eth_sendTransaction` submission pairs under `transactions` |
+
+The [parser](Wallet/Json.lean) rejects repeated keys, accepts integer literals
+and bounds JSON nesting. The [RPC projection](Wallet/Rpc.lean) checks matching
+envelope IDs and rejects unsupported fields outside extension metadata.
+Use small traces. Several consistency checks compare all pairs.
+
+Only the five concrete EIP statuses are modeled. The journal attributes a
+nonempty group of calls to each included transaction. Groups form a prefix of
+the original order. Each receipt status describes every call in its group.
+
+| Status | Receipt policy in this profile |
+| --- | --- |
+| 100 pending | An ordered prefix, empty for atomic batches |
+| 200 confirmed | Complete call coverage, every receipt successful |
+| 400 offchain failure | No included transactions |
+| 500 total revert | At least one receipt, every included transaction reverted |
+| 600 partial revert | Non-atomic with both successful and reverted receipts |
+
+A terminal report must match the full journal projection, including logs and
+reverts. Polls preserve receipt prefixes and the atomic flag. Terminal reports
+may only be replayed unchanged in the observed fields. This assumes no reorgs.
+It excludes partial serial submissions, custom status codes, general
+smart-account semantics where outer and inner success differ, and
+`wallet_showCallsStatus`.
+
+## Proofs and checks
+
+1. [Batch.lean](Wallet/Batch.lean) proves capability origin, ID freshness,
+   mandatory-extension checks and the exact fallback predicate.
+2. [Receipts.lean](Wallet/Receipts.lean) proves order and disjointness of
+   inclusion rows, persistence of observations, and evidence for a partial revert.
+3. [Audit.lean](Wallet/Audit.lean) connects those results to the CLI's
+   `Trace.valid` and `Trace.confirmed`. Start with `serial_safety`,
+   `atomic_safety`, `confirmed_exactly_once` and `confirmed_attribution`.
+   The last theorem proves that every emitted call hash comes from its
+   unique successful journal row.
+4. [Local checks](scripts/check.sh) run Lean examples, the transitive axiom
+   audit, `leanchecker` and [Python reference tests](tests/test_cli.py).
+   The tests replay the eight files and cover negotiation and fallback
+   matrices, all contiguous splits and outcome assignments for prefixes
+   of three calls, polling histories and malformed fields.
+
+Optional SDK replay with Node 22+ uses the pinned [Viem](https://www.npmjs.com/package/viem/v/2.58.15)
+dependency. Only dependency installation needs registry access.
+
+```sh
+npm ci --ignore-scripts --no-audit --no-fund
+node tests/viem.mjs
+```
+
+The [in-memory provider](tests/viem.mjs) checks SDK request parameters,
+decoded status and receipt order across eight native traces, then six
+two-call fallback combinations. It collapses equal chain observations into
+one snapshot. This comparison covers the tested subset of
+[Viem's API](https://viem.sh/docs/actions/wallet/sendCalls).
+
+**Trust boundary.** The proofs begin at the typed projection. The caller
+authenticates the transcript, supplies the complete journal independently,
+attributes calls and logs, records any upgrade before submission and verifies
+network stability. A matching trace alone cannot establish real execution,
+internal call contiguity, material effects, finality, ID unpredictability or
+wallet privacy. The checker neither signs nor transmits transactions.

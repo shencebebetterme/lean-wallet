@@ -1,0 +1,190 @@
+{
+  "capabilities": {
+    "request": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "method": "wallet_getCapabilities",
+      "params": [
+        "0x1111111111111111111111111111111111111111",
+        [
+          "0x2105"
+        ]
+      ]
+    },
+    "response": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "result": {
+        "0x2105": {
+          "atomic": {
+            "status": "ready"
+          }
+        },
+        "0x0": {
+          "flow": {
+            "supported": true
+          }
+        }
+      }
+    }
+  },
+  "send": {
+    "request": {
+      "jsonrpc": "2.0",
+      "id": 2,
+      "method": "wallet_sendCalls",
+      "params": [
+        {
+          "version": "2.0.0",
+          "id": "0xabababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab",
+          "chainId": "0x2105",
+          "atomicRequired": true,
+          "calls": [
+            {
+              "to": "0x0202020202020202020202020202020202020202",
+              "data": "0x00ab",
+              "value": "0xa"
+            },
+            {
+              "to": "0x0303030303030303030303030303030303030303",
+              "data": "0x01ab",
+              "value": "0xb"
+            },
+            {
+              "to": "0x0404040404040404040404040404040404040404",
+              "data": "0x02ab",
+              "value": "0xc"
+            }
+          ],
+          "from": "0x1111111111111111111111111111111111111111",
+          "capabilities": {
+            "flow": {},
+            "hint": {
+              "optional": true
+            }
+          }
+        }
+      ]
+    },
+    "response": {
+      "jsonrpc": "2.0",
+      "id": 2,
+      "result": {
+        "id": "0xabababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab"
+      }
+    }
+  },
+  "evidence": {
+    "priorIds": [],
+    "upgrade": "completed",
+    "journal": [
+      {
+        "transactionIndex": "0x5",
+        "callIndices": [
+          0,
+          1
+        ],
+        "receipt": {
+          "logs": [
+            {
+              "address": "0x2222222222222222222222222222222222222222",
+              "data": "0x0abc",
+              "topics": [
+                "0x3333333333333333333333333333333333333333333333333333333333333333"
+              ]
+            }
+          ],
+          "status": "0x1",
+          "blockNumber": "0x2a",
+          "blockHash": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "gasUsed": "0x5208",
+          "transactionHash": "0x4040404040404040404040404040404040404040404040404040404040404040"
+        }
+      },
+      {
+        "transactionIndex": "0x6",
+        "callIndices": [
+          2
+        ],
+        "receipt": {
+          "logs": [],
+          "status": "0x1",
+          "blockNumber": "0x2a",
+          "blockHash": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "gasUsed": "0x5208",
+          "transactionHash": "0x4141414141414141414141414141414141414141414141414141414141414141"
+        }
+      }
+    ]
+  },
+  "polls": [
+    {
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 3,
+        "method": "wallet_getCallsStatus",
+        "params": [
+          "0xabababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab"
+        ]
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 3,
+        "result": {
+          "version": "2.0.0",
+          "id": "0xabababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab",
+          "chainId": "0x2105",
+          "status": 100,
+          "atomic": true
+        }
+      }
+    },
+    {
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 4,
+        "method": "wallet_getCallsStatus",
+        "params": [
+          "0xabababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab"
+        ]
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 4,
+        "result": {
+          "version": "2.0.0",
+          "id": "0xabababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab",
+          "chainId": "0x2105",
+          "status": 200,
+          "atomic": true,
+          "receipts": [
+            {
+              "logs": [],
+              "status": "0x1",
+              "blockNumber": "0x2a",
+              "blockHash": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "gasUsed": "0x5208",
+              "transactionHash": "0x4141414141414141414141414141414141414141414141414141414141414141"
+            },
+            {
+              "logs": [
+                {
+                  "address": "0x2222222222222222222222222222222222222222",
+                  "data": "0x0abc",
+                  "topics": [
+                    "0x3333333333333333333333333333333333333333333333333333333333333333"
+                  ]
+                }
+              ],
+              "status": "0x1",
+              "blockNumber": "0x2a",
+              "blockHash": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "gasUsed": "0x5208",
+              "transactionHash": "0x4040404040404040404040404040404040404040404040404040404040404040"
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

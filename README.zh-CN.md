@@ -1,0 +1,148 @@
+# Lean Wallet
+
+[English](README.md) · [Lean 项目目录](https://github.com/shencebebetterme/lean-portfolio) · [EIP-5792](https://eips.ethereum.org/EIPS/eip-5792)
+
+三次调用、两张回执、一个原子批次。每次调用究竟在哪笔交易里？
+这个 Lean 4 检查器离线回放钱包通信记录，对照独立提供的上链日志，逐项核对
+调用与交易的对应关系。它也能检查客户端回退到逐笔提交时有没有丢掉原请求的约束。
+示例全部使用合成数据。
+
+## 运行
+
+安装 Elan、Lean 4.35.0 和 Python 3.10 以上版本。核心测试无额外 Lean 或
+Python 依赖，装好工具链后可完全离线运行。
+
+```sh
+lake build
+lake exe wallet examples/atomic.json
+lake exe wallet examples/partial.json
+./scripts/check.sh
+```
+
+[原子批次示例](examples/atomic.json)中的钱包起初为 `ready`，完成升级后，
+两轮查询依次得到 100 和 200。输出的 `transactionByCall` 数组中，前两个元素
+是第一笔交易的哈希，第三个元素是第二笔交易的哈希。调用 0 和 1 共用一张回执，
+调用 2 单独占一张。这个对应关系取自调用方提供的上链日志。
+
+| 示例 | 可以观察到什么 |
+| --- | --- |
+| [原子批次](examples/atomic.json) | 三次调用落在两笔相邻的交易中，`confirmed=true` |
+| [回执对调](examples/swapped-receipts.json) | 哈希集合相同，顺序不同，检查失败 |
+| [部分回滚](examples/partial.json) | 前面的调用已成功，后续交易回滚，状态为 600 |
+| [必需能力](examples/required-capability.json) | 批次级可选的能力在某次调用中成为必需项，错误码 5700 |
+| [拒绝升级](examples/rejected-upgrade.json) | 就绪的钱包返回 5750，未提交 |
+| [未知批次](examples/unknown-bundle.json) | 提交后查询返回 5730，结果仍未确定 |
+| [允许回退](examples/fallback.json) | 方法不可用，客户端明确允许回退，逐笔提交的两条记录匹配 |
+| [禁止回退](examples/unsafe-fallback.json) | 相同的逐笔提交违反 `atomicRequired=true`，检查失败 |
+
+```sh
+.lake/build/bin/wallet examples/unsafe-fallback.json
+# 预期退出码 1，reason 为 "serial_fallback"
+```
+
+传文件时读取一份 JSON，省略文件时从标准输入逐行读取 JSON。退出码 0 表示
+记录与模型一致，1 表示模型检查失败，2 表示格式错误或输入超出支持范围。
+多行输入返回最大的退出码。用户拒绝、超时或部分回滚都可能是自洽的记录。
+只有 `confirmed=true` 时 `transactionByCall` 才会列出哈希。
+逐笔提交在本模型中没有原生批次的确认回执。
+
+## 标准要求与本项目的约定
+
+依据 [Final 版钱包调用 API](https://eips.ethereum.org/EIPS/eip-5792) 和
+[锁定的规范源码](https://github.com/ethereum/EIPs/blob/5b0c8dce4bc67d34082eff7950d44be928641207/EIPS/eip-5792.md)。
+示例使用 `2.0.0`。假设扩展能力不会改写基本执行规则。
+
+* **能力查询**。EIP 要求按链解释 `atomic`。缺失表示这条链不支持批量提交。
+  明确返回 `unsupported` 仍可按顺序执行批次。要求原子执行时，
+  `ready` 需先升级，`supported` 可直接提交。本项目使用一次实时查询，
+  只合并当前链和全局键 `0x0` 中明确标示 `supported` 布尔值的扩展。
+  全局和本链同名的扩展会因歧义被拒绝。查询方法不可用时没有原生能力证据。
+* **请求**。EIP 要求钱包支持每项必需能力，包括单次调用上的要求。
+  只有 `optional: true` 表示可选。应用提供的批次 ID 必须原样返回，
+  重复 ID 必须被拒绝。这里每份记录固定一个应用、显式发送方和一条链。
+  调用列表非空，批次 ID 为 1 至 4096 字节的小写十六进制串，链 ID
+  为不带前导零的非零值。规范正文的最短编码要求优先于示例的 `0x01`。
+  地址与数据按字节比较。数值按 [EIP-1474](https://eips.ethereum.org/EIPS/eip-1474#quantity)
+  编码，另设 256 位上限。未提供金额与显式零保留区别。
+* **执行**。要求原子执行时，调用必须连续，不能留下部分实质效果。
+  按发送接口对 `atomicRequired=false` 的许可，具备原子能力的钱包也可选择
+  按顺序执行。若回报原子执行，则必须具备相应能力或已完成升级。对于原子批次，
+  项目额外要求所有交易位于同一块且交易索引连续，暂不覆盖跨块的原子批次。
+* **回退**。EIP 允许在方法不可用时尝试逐笔提交。本项目的客户端另要求
+  明确授权、未尝试升级、应用 ID 未被使用、两个层级都没有必需能力、
+  原请求不要求原子执行，且 `wallet_sendCalls` 明确返回
+  [−32601](https://www.jsonrpc.org/specification#error_object) 或
+  [4200](https://eips.ethereum.org/EIPS/eip-1193#provider-errors)。
+  超时、用户拒绝、查询结果失败或仅缺少某条链的能力条目都不能触发重发。
+  逐笔提交的发送方、目标、数据、金额、顺序和观察到的链须与原请求一致。
+* **错误码**。检查器核对发送错误 5700、5710、5720、5750 和 5760 对应的证据，
+  并将 5730 限用于查询。用户选择、授权、钱包的大小限制和提供方故障依赖外部事实。
+  记录中的 −32602 不会绕过输入检查。多个错误条件同时成立时不指定优先级。
+
+## 记录格式
+
+[输入适配器](Wallet/Wire.lean)接受一组普通的
+[JSON-RPC 2.0](https://www.jsonrpc.org/specification) 请求与响应对。
+下表中的外层结构、上链日志和回退策略由项目定义。
+
+| 字段 | 含义 |
+| --- | --- |
+| `capabilities` | 针对发送方的 `wallet_getCapabilities`，可带链列表 |
+| `send` | 一次 `wallet_sendCalls`，未收到响应时在请求对中标记 `timeout: true` |
+| `evidence.priorIds` | 同一应用、发送方已使用的完整批次 ID 集合 |
+| `evidence.upgrade` | 提交前的可信升级记录，值为 `idle`、`completed` 或 `declined` |
+| `evidence.journal` | 截至最后一次成功查询观察到的上链项，含 `transactionIndex`、从 0 开始的 `callIndices` 和只保留相关事件的 `receipt` |
+| `polls` | 有序的 `wallet_getCallsStatus` 记录。未出现终态时可用一次查询错误结束记录 |
+| `allowFallback` | 客户端的明确授权，默认关闭 |
+| `fallback` | 可选的 `eth_chainId` 观察结果和 `transactions` 下完整的 `eth_sendTransaction` 成功提交记录 |
+
+[解析器](Wallet/Json.lean)拒绝重复键，数值仅接受整数字面量，并限制嵌套深度。
+[RPC 映射](Wallet/Rpc.lean)检查外层请求 ID 和响应 ID 一致，并拒绝扩展元数据
+之外的未知字段。多项检查会逐对比较，适用于较小的记录。
+
+只建模 EIP 的五个具体状态码。上链日志为每一笔交易分配一组非空的调用，
+各组依次拼接后必须是原调用顺序的前缀。回执状态代表组内所有调用的结果。
+
+| 状态 | 本项目对回执的要求 |
+| --- | --- |
+| 100 等待中 | 有序前缀，若为原子批次则为空 |
+| 200 已确认 | 所有调用都已覆盖，全部回执成功 |
+| 400 链下失败 | 没有上链交易 |
+| 500 全部回滚 | 至少一张回执，所有上链交易均回滚 |
+| 600 部分回滚 | 非原子执行，同时存在成功和回滚的回执 |
+
+终态报告需要完整匹配上链日志的回执投影，包含回滚记录和事件日志。
+多轮查询须保留已报告的回执前缀，原子标记保持稳定。进入终态后只能重复相同
+的投影字段。这里假设没有链重组。暂不覆盖仅部分逐笔提交成功、自定义状态码、
+外层与内层执行结果不同的智能账户语义和 `wallet_showCallsStatus`。
+
+## 证明和测试
+
+1. [Batch.lean](Wallet/Batch.lean) 证明能力的来源、批次 ID 未被使用、
+   必需能力检查和允许回退的充要条件。
+2. [Receipts.lean](Wallet/Receipts.lean) 证明上链记录有序、不同记录中的
+   调用互不重叠、跨轮查询保留已有信息及部分回滚必须具备的证据。
+3. [Audit.lean](Wallet/Audit.lean) 将这些结论连接到 CLI 使用的
+   `Trace.valid` 和 `Trace.confirmed`。建议先读 `serial_safety`、
+   `atomic_safety`、`confirmed_exactly_once` 和 `confirmed_attribution`。
+   最后一个定理保证每次调用输出的哈希来自唯一对应且成功的上链记录。
+4. [本地测试](scripts/check.sh) 运行 Lean 示例、公理依赖审计、`leanchecker`
+   和 [Python 独立对照](tests/test_cli.py)。除八份示例外，还覆盖能力协商、
+   回退条件、三次调用各前缀的全部连续分组及成败组合、多轮查询和格式错误。
+
+可选的 SDK 回放使用 Node 22 以上版本和锁定版本的
+[Viem](https://www.npmjs.com/package/viem/v/2.58.15)，只有安装依赖时需要访问包仓库。
+
+```sh
+npm ci --ignore-scripts --no-audit --no-fund
+node tests/viem.mjs
+```
+
+[内存模拟提供方](tests/viem.mjs)使用八条原生记录核对 SDK 请求参数、
+解析出的状态与回执顺序，另测六组双调用回退条件。多次相同的链查询合为
+一份快照。对照范围限于测试中使用的 [Viem 接口](https://viem.sh/docs/actions/wallet/sendCalls)。
+
+**信任边界**。证明从类型化的数据投影开始。调用方须独立核实通信记录和网络稳定性，
+提供完整的上链日志，标注调用与事件的归属，确认升级发生在提交前。
+记录匹配本身无法证明真实链上执行、交易内部调用的连续性、实质效果、终局性、
+ID 不可预测性或钱包隐私。检查器不签名，也不向外发送交易。
