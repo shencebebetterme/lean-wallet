@@ -2,12 +2,27 @@
 
 [English](README.md) · [Lean 项目目录](https://github.com/shencebebetterme/lean-portfolio/blob/main/README.zh-CN.md) · [EIP-5792](https://eips.ethereum.org/EIPS/eip-5792)
 
-三次调用、两张回执、一个原子批次。每次调用究竟在哪笔交易里？
-这个 Lean 4 检查器离线回放钱包通信记录，对照独立提供的上链日志，逐项核对
-调用与交易的对应关系。它也能检查客户端回退到逐笔提交时有没有丢掉原请求的约束。
-示例全部使用合成数据。
+钱包已经确认，记录中的请求仍可能和实际调用不符吗？
+[改写静默操作的反例](examples/evm/mismatch.json)中，响应与上链日志依旧相互
+匹配。按请求重建链上交易的调用字节，就能发现差异。
 
-## 运行
+## 跟踪调用进入 EVM
+
+```sh
+lake build
+lake exe wallet --evm examples/evm/atomic.json
+lake exe wallet --evm examples/evm/reverted.json
+lake exe wallet --evm examples/evm/partial.json
+```
+
+[本地执行指南](integration/evm/README.zh-CN.md)使用 Viem 调用项目内的
+EIP-5792 适配器，在临时 Anvil 链部署 OpenZeppelin Multicall 并复现样例。
+离线检查器将实际执行帧与回执日志一一核对。部分回滚时，调用 0 和 2 保留效果，
+调用 1 回滚。原子执行时，相同的失败导致调用 0 一同回滚，调用 2 被跳过。
+可从[归属证明](Wallet/Attribution.lean)和[变异测试](tests/test_evm.py)开始阅读。
+全程无需钱包凭据或外部链。
+
+## 检查钱包记录
 
 安装 Elan、Lean 4.35.0 和 Python 3.10 以上版本。核心测试无额外 Lean 或
 Python 依赖，装好工具链后可完全离线运行。
@@ -142,7 +157,7 @@ node tests/viem.mjs
 解析出的状态与回执顺序，另测六组双调用回退条件。多次相同的链查询合为
 一份快照。对照范围限于测试中使用的 [Viem 接口](https://viem.sh/docs/actions/wallet/sendCalls)。
 
-**信任边界**。证明从类型化的数据投影开始。调用方须独立核实通信记录和网络稳定性，
+**原有记录的信任边界**。证明从类型化的数据投影开始。调用方须独立核实通信记录和网络稳定性，
 提供完整的上链日志，标注调用与事件的归属，确认升级发生在提交前。
 记录匹配本身无法证明真实链上执行、交易内部调用的连续性、实质效果、终局性、
 ID 不可预测性或钱包隐私。检查器不签名，也不向外发送交易。

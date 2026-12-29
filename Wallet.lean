@@ -4,3 +4,7 @@ import Wallet.Audit
 import Wallet.Json
 import Wallet.Rpc
 import Wallet.Wire
+import Wallet.Multicall
+import Wallet.Evm
+import Wallet.Attribution
+import Wallet.EvmWire

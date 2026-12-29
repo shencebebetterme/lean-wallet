@@ -1,0 +1,11 @@
+{
+  "name": "lean-wallet-calls-local-evm",
+  "private": true,
+  "engines": { "node": ">=22" },
+  "devDependencies": {
+    "@foundry-rs/anvil": "1.7.1",
+    "@openzeppelin/contracts": "5.6.1",
+    "solc": "0.8.35",
+    "viem": "2.58.15"
+  }
+}

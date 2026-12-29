@@ -28,6 +28,27 @@ import Lean
 #print axioms Wallet.Trace.required_origin
 #print axioms Wallet.Wire.stage_roundtrip
 
+#print axioms Wallet.Evm.Abi.offset_at
+#print axioms Wallet.Evm.Abi.consecutive_offsets
+#print axioms Wallet.Evm.Action.event_origin
+#print axioms Wallet.Evm.Transaction.successful_logs
+#print axioms Wallet.Evm.Transaction.reverted_logs
+#print axioms Wallet.Evm.derived_calls
+#print axioms Wallet.Evm.derived_receipts
+#print axioms Wallet.Evm.gas_prefix
+#print axioms Wallet.Evm.Capture.tracer_gas
+#print axioms Wallet.Evm.Capture.trace_confirmed
+#print axioms Wallet.Evm.Capture.journal_agrees
+#print axioms Wallet.Evm.Capture.attempted_input
+#print axioms Wallet.Evm.Capture.attempt_partition
+#print axioms Wallet.Evm.Capture.confirmed_coverage
+#print axioms Wallet.Evm.Capture.confirmed_atomic
+#print axioms Wallet.Evm.Capture.atomic_rollback
+#print axioms Wallet.Evm.Capture.serial_committed
+#print axioms Wallet.Evm.Capture.partial_commit
+#print axioms Wallet.Evm.Capture.log_projection
+#print axioms Wallet.Evm.Capture.indexed_log
+
 -- Also check transitive dependencies of private and generated theorems.
 open Lean in
 run_cmd do

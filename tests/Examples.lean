@@ -45,3 +45,22 @@ example : fallbackAllowed legacy {simple with calls := [restricted]} (.fault 420
 example : faultMatches legacy {simple with calls := [restricted]} 5700 = true := by decide
 
 end Demo
+
+namespace LocalExecution
+open Wallet Wallet.Evm
+
+-- Two identical inputs still occupy distinct ABI slots and frame positions.
+example : Abi.offsets 96 ["0xab", "0xab", "0x"] = [96, 160, 224] := by decide
+
+def event : EventLog := ⟨"probe", "0x", []⟩
+
+def action : Action :=
+  ⟨⟨.delegate, "probe", "probe", "0xab", 0, true, [⟨event, 0, 0⟩]⟩, []⟩
+
+example : label 0 [action, action] = [(0, event), (1, event)] := by decide
+
+example : Action.check action "sender" "probe" true = true := by decide
+
+example : Action.check action "sender" "probe" false = false := by decide
+
+end LocalExecution

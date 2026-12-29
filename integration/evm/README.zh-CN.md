@@ -1,0 +1,122 @@
+# 从钱包批量调用追到本地 EVM 证据
+
+[English](README.md) · [返回 Lean Wallet Calls](../../README.zh-CN.md)
+
+前两次调用一模一样，发出的事件也相同。第三次调用改变状态却不发事件。
+钱包只确认了一笔交易。怎样核对哪些调用实际执行过，哪些最终保留了效果？
+
+## 回放四份记录
+
+在仓库根目录运行以下命令。使用 Lean 4.35.0 和 Python 3.10 以上版本即可。
+读取保存的记录无需安装 JavaScript 包或启动节点。
+
+```sh
+lake build
+.lake/build/bin/wallet --evm examples/evm/atomic.json
+.lake/build/bin/wallet --evm examples/evm/reverted.json
+.lake/build/bin/wallet --evm examples/evm/partial.json
+python3 tests/test_evm.py
+```
+
+| 记录 | 尝试执行 | 保留效果 | 跳过 | 结果 |
+| --- | --- | --- | --- | --- |
+| [原子成功](../../examples/evm/atomic.json) | 0, 1, 2 | 0, 1, 2 | — | 200，四条事件依次归属 0、0、1、1 |
+| [原子回滚](../../examples/evm/reverted.json) | 0, 1 | — | 2 | 500，两个合约的计数器都保持原值 |
+| [部分回滚](../../examples/evm/partial.json) | 0, 1, 2 | 0, 2 | — | 600，第二笔交易回滚 |
+| [请求被改写](../../examples/evm/mismatch.json) | — | — | — | 证据不一致，不输出归属 |
+
+下标从 0 开始。省略文件名时，`wallet --evm` 接受每行一个 JSON 对象。
+[解码器](../../Wallet/EvmWire.lean)读取两个字段。`trace` 沿用原有 CLI
+的输入格式。`execution.transactions` 将每笔上链交易、回执和顶层调用帧的投影
+配在一起。退出码 0 表示记录自洽，1 表示证据不一致，2 表示输入格式错误。
+完整回滚也可以是一份自洽的记录。
+
+试试反例。响应和上链日志保持原样，仅把请求中不产生事件的 `quiet(4)` 改成
+`quiet(5)`。原有投影不含实际执行的字节，仍会返回确认成功。
+
+```sh
+python3 -c 'import json; print(json.dumps(json.load(open("examples/evm/mismatch.json"))["trace"]))' \
+  | .lake/build/bin/wallet
+.lake/build/bin/wallet --evm examples/evm/mismatch.json
+# 预期退出码 1，原因为 calldata
+```
+
+## 实际执行
+
+使用 Node 22 以上版本和 npm，适用于 x86-64 或 arm64 的 Linux 与 macOS。
+独立依赖锁固定了 [Anvil 1.7.1](https://github.com/foundry-rs/foundry/releases/tag/v1.7.1)、
+[OpenZeppelin Contracts 5.6.1](https://github.com/OpenZeppelin/openzeppelin-contracts/blob/v5.6.1/contracts/utils/Multicall.sol)、
+[Solidity 0.8.35](https://docs.soliditylang.org/en/v0.8.35/abi-spec.html) 和
+[Viem 2.58.15](https://www.npmjs.com/package/viem/v/2.58.15)。安装时需要访问包仓库。
+
+```sh
+npm ci --prefix integration/evm --include=dev --include=optional --ignore-scripts --no-audit --no-fund
+node integration/evm/replay.mjs
+```
+
+官方 Linux x86-64 Anvil 二进制依赖 glibc 2.35 以上版本。
+旧版主机请在安装依赖后执行 `python3 integration/evm/prepare-libc.py`，
+再运行 Node 命令。这个可选脚本依赖 `ar` 和 Python，核对固定的 SHA-256 后从
+[Debian 的 libc6 包](https://deb.debian.org/debian/pool/main/g/glibc/libc6_2.36-9+deb12u14_amd64.deb)
+提取三个文件。也可把本地包路径作为第一个参数。加载器位于
+`node_modules` 中，仅用于 Anvil 子进程。
+
+[测试程序](replay.mjs)编译 [Probe.sol](Probe.sol)，逐个核对两个已部署合约
+的运行时代码和编译器输出，并逐字节复现保存的 JSON。37 个批次包含 70 笔
+批次交易、105 次请求调用，逐项检查合约状态、解码后的事件、SDK 状态与
+Lean 判定。两种执行方式都覆盖一至三次操作的全部失败组合，另测动态参数的
+字长边界。前三批把两个计数器从 0/0 改为 10/6，整批回滚后保持 10/6，
+最后变为 18/14。只有显式运行 `node integration/evm/replay.mjs --write`
+才会刷新记录文件。
+
+## 怎么采集和检查
+
+[local.mjs](local.mjs) 启动临时 Anvil 链，使用 Cancun 规则，账户余额、
+Gas 价格和转账金额均为零。客户端经私有 Unix 套接字与自己的节点通信。
+HTTP 仅监听回环地址的临时端口。测试仅使用已解锁的开发账户，不提供密钥，
+不分叉外部链，不访问外部 RPC，不记录签名。
+
+1. Viem 在项目内的 EIP-1193 适配器上实际调用 `getCapabilities`、
+   `sendCalls` 和 `getCallsStatus`。适配器实现有限的
+   [EIP-5792](https://eips.ethereum.org/EIPS/eip-5792) 操作。
+   所有交易依次进入待处理池，先查询一次，再生成一个区块并重新查询，
+   响应取自真实的本地交易回执。
+2. 原子模式向同一目标提交一笔 OpenZeppelin `multicall(bytes[])`。
+   在标准的发送方上下文中，自委托调用保留 `msg.sender`，首个失败子调用
+   使整笔交易回滚。顺序模式为每次操作提交一笔独立交易。这是本项目钱包
+   适配器的实现选择，EIP-5792 也允许其他策略。
+3. 独立采集器查询交易、交易回执以及开启
+   [callTracer 和 withLog](https://geth.ethereum.org/docs/developers/evm-tracing/built-in-tracers#call-tracer)
+   的 `debug_traceTransaction`。保留帧层级、数据、失败标志和日志位置，
+   舍弃签名、返回字节、日志布隆过滤器和 Gas 预算。按观察到的调用帧数量
+   分配调用下标，即便两份输入完全相同也不必按内容查找。
+4. Lean 投影核对链、发送方、目标、nonce、区块和交易位置、回执身份、
+   状态与耗气。它按请求重建完整 ABI 字节，包含失败后跳过的部分，并要求
+   重新计算出的上链日志与输入一致。它检查回执日志的发出方、数据、主题、
+   移除标记，按日志顺序给出 `logOwners`，每个元素都是原始调用下标。
+
+这里有两个容易混淆的细节。这个版本的
+[Anvil 跟踪器](https://github.com/foundry-rs/foundry/blob/4072e48705af9d93e3c0f6e29e93b5e9a40caed8/crates/anvil/src/eth/backend/mem/mod.rs#L3567-L3583)
+为顶层帧填入**块内累计耗气**。顺序模式的第二笔交易耗气 `0x9b1e`，
+其帧记录 `0x13611`，包括第一笔的 `0x9af3`。此外，回滚后的跟踪帧仍可
+包含临时事件，对应回执没有日志。只有最终保留的事件才会输出归属。
+
+## 证明与边界
+
+* [Multicall.lean](../../Wallet/Multicall.lean) 证明动态参数偏移公式、
+  相邻参数的尾部边界、事件来源和回执投影。
+* [Evm.lean](../../Wallet/Evm.lean) 中的 `Capture.trace_confirmed`、
+  `Capture.confirmed_atomic`、`Capture.attempt_partition` 和
+  `Capture.tracer_gas` 连接新增证据与原始确认判定，核对尝试执行的前缀
+  和累计耗气。偏移定理针对这里的编码器，实际执行时与 Viem 产生的字节对照。
+* [Attribution.lean](../../Wallet/Attribution.lean) 证明原子回滚停在
+  第一个失败项且不保留任何日志。`Capture.partial_commit` 证明部分回滚中
+  既有成功保留的调用，也有失败的调用。`Capture.indexed_log` 证明每条输出
+  日志归属于一个确实保留效果的请求位置，并有匹配的输入和调用帧事件。
+
+模型允许每项操作额外执行零次或一次普通的叶子 CALL，父级可在调用前后发出事件。
+它假设区块稳定且只含该批次，发送方与目标各一个，使用标准发送方上下文，
+无转账金额、无扩展能力，采集器提供真实记录。RPC 来源、合约身份、
+嵌套调用内部参数和状态变化需要独立验证。若所有输入一起伪造，仍有可能彼此一致。
+证明不涵盖字节码正确性、上链包含证明、终局性或生产钱包保证。
+合约状态由实际执行测试另行对照。

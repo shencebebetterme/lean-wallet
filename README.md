@@ -2,12 +2,30 @@
 
 [简体中文](README.zh-CN.md) · [Lean Portfolio](https://github.com/shencebebetterme/lean-portfolio) · [EIP-5792](https://eips.ethereum.org/EIPS/eip-5792)
 
-Three calls, two receipts, one atomic batch. Which transaction covered each call?
-This Lean 4 checker replays a wallet conversation and compares it with a supplied
-inclusion journal. It also checks whether a recorded serial fallback preserved
-the batch's requirements. Everything runs offline on synthetic data.
+Can a wallet confirm a batch even when the recorded request contains a
+different call? The [changed silent operation](examples/evm/mismatch.json)
+still agrees with its wallet response and journal. Rebuilding the on-chain
+calldata exposes the mismatch.
 
-## Try it
+## Follow a call into the EVM
+
+```sh
+lake build
+lake exe wallet --evm examples/evm/atomic.json
+lake exe wallet --evm examples/evm/reverted.json
+lake exe wallet --evm examples/evm/partial.json
+```
+
+The [local execution guide](integration/evm/README.md) runs Viem against a
+small EIP-5792 adapter, deploys OpenZeppelin Multicall on a disposable Anvil
+chain and reproduces the fixtures. The offline checker binds actual execution
+frames to receipt logs. In the partial case, operations 0 and 2 commit while
+operation 1 reverts. In the atomic case the same failure rolls back operation
+0 and skips operation 2. See [the proofs](Wallet/Attribution.lean) and
+[mutation tests](tests/test_evm.py). No wallet credentials or live chains
+are used.
+
+## Check a wallet recording
 
 Use Elan with Lean 4.35.0 and Python 3.10+. The core suite has no external
 Lean or Python dependencies and needs no network after toolchain installation.
@@ -164,7 +182,7 @@ two-call fallback combinations. It collapses equal chain observations into
 one snapshot. This comparison covers the tested subset of
 [Viem's API](https://viem.sh/docs/actions/wallet/sendCalls).
 
-**Trust boundary.** The proofs begin at the typed projection. The caller
+**Trust boundary for the original recording.** The proofs begin at the typed projection. The caller
 authenticates the transcript, supplies the complete journal independently,
 attributes calls and logs, records any upgrade before submission and verifies
 network stability. A matching trace alone cannot establish real execution,

@@ -1,0 +1,148 @@
+// Rebuild each example with the pinned source and compare it byte for byte.
+// Additional executions cover every failure mask through three operations.
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { readFileSync, writeFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import {
+  decodeEventLog, decodeFunctionResult, encodeFunctionData, numberToHex,
+} from 'viem'
+import { capture, compileContract, deploy, withAnvil } from './local.mjs'
+
+assert(process.argv.length === 2 || (process.argv.length === 3 && process.argv[2] === '--write'))
+const write = process.argv[2] === '--write'
+const cli = fileURLToPath(new URL('../../.lake/build/bin/wallet', import.meta.url))
+
+function check(record, evm = true, expectedExit = 0) {
+  const checked = spawnSync(cli, evm ? ['--evm'] : [], {
+    input: JSON.stringify(record) + '\n', encoding: 'utf8', timeout: 20_000,
+  })
+  assert.equal(checked.stderr, '')
+  assert.equal(checked.status, expectedExit, checked.stdout)
+  return JSON.parse(checked.stdout)
+}
+
+function golden(name, record) {
+  const path = new URL('../../examples/evm/' + name + '.json', import.meta.url)
+  const text = JSON.stringify(record, null, 2) + '\n'
+  if (write) writeFileSync(path, text)
+  assert.equal(text, readFileSync(path, 'utf8'), 'capture drift in ' + name)
+}
+
+const source = readFileSync(new URL('Probe.sol', import.meta.url), 'utf8')
+const probe = compileContract({ source, name: 'Probe' })
+const meter = compileContract({ source, name: 'Meter' })
+
+const record = (amount, fail = false) => ({ functionName: 'record', args: [BigInt(amount), fail] })
+const bracket = (amount, fail = false) => ({ functionName: 'bracket', args: [BigInt(amount), fail] })
+const quiet = amount => ({ functionName: 'quiet', args: [BigInt(amount)] })
+const tag = length => ({ functionName: 'tag', args: ['0x' + 'ab'.repeat(length)] })
+const encode = step => encodeFunctionData({ abi: probe.abi, ...step })
+
+await withAnvil({ chainId: 31337 }, async local => {
+  const { rpc, accounts } = local
+  const from = accounts[0]
+  const target = await deploy(local, { from, bytecode: probe.bytecode })
+  async function read(abi, to, functionName) {
+    const data = encodeFunctionData({ abi, functionName })
+    const result = await rpc('eth_call', [{ to, data }, 'latest'])
+    return decodeFunctionResult({ abi, functionName, data: result })
+  }
+  const observer = (await read(probe.abi, target, 'meter')).toLowerCase()
+  assert.equal(await rpc('eth_getCode', [target, 'latest']), probe.deployed)
+  assert.equal(await rpc('eth_getCode', [observer, 'latest']), meter.deployed)
+  assert.equal(await rpc('eth_getBalance', [from, 'latest']), '0x0')
+  const state = () => Promise.all([
+    read(probe.abi, target, 'total'), read(meter.abi, observer, 'sum'),
+  ])
+  assert.deepEqual(await state(), [0n, 0n])
+
+  // Independent state/event oracle, computed from the original JS request.
+  // Neither the wallet response nor the trace supplies the expected outcomes.
+  let batches = 0
+  let transactionCount = 0
+  let calls = 0
+  async function run(atomic, steps, name) {
+    const id = numberToHex(++batches, { size: 4 })
+    const prior = await state()
+    const payloads = steps.map(encode)
+    const result = await capture(local, { from, target, calls: payloads, atomic, id })
+    const observed = check(result)
+    const slots = steps.map((_, i) => i)
+    const fail = i => steps[i].args[1] === true
+    const firstFailure = slots.findIndex(fail)
+    const rollback = atomic && firstFailure !== -1
+    const attempted = rollback ? slots.slice(0, firstFailure + 1) : slots
+    const committed = rollback ? [] : slots.filter(i => !fail(i))
+    const phase = committed.length === 0 ? 'reverted' :
+      committed.length === slots.length ? 'confirmed' : 'partial_revert'
+    assert.equal(observed.valid, true)
+    assert.equal(observed.phase, phase)
+    assert.equal(observed.confirmed, phase === 'confirmed')
+    assert.deepEqual(observed.attempted, attempted)
+    assert.deepEqual(observed.committed, committed)
+    assert.deepEqual(observed.skipped, slots.slice(attempted.length))
+    assert.equal(observed.receipts, atomic ? 1 : slots.length)
+    const expected = []
+    const next = [...prior]
+    for (const index of committed) {
+      const { functionName, args: [amount] } = steps[index]
+      if (functionName === 'tag') {
+        expected.push([index, target, 'Tag', { payload: amount }])
+        continue
+      }
+      next[0] += amount
+      if (functionName === 'quiet') continue
+      next[1] += amount
+      const pulse = [index, target, 'Pulse', { sender: from, amount }]
+      if (functionName === 'bracket') expected.push(pulse)
+      expected.push([index, observer, 'Observed', { amount }], pulse)
+    }
+    const txs = result.execution.transactions
+    const actual = txs.flatMap(t => t.receipt.logs).map(({ data, address, topics }, k) => {
+      const abi = address === target ? probe.abi : meter.abi
+      const { eventName, args } = decodeEventLog({ abi, data, topics, strict: true })
+      if (args.sender) args.sender = args.sender.toLowerCase()
+      return [observed.logOwners[k], address, eventName, args]
+    })
+    assert.deepEqual(actual, expected)
+    assert.deepEqual(observed.logOwners, expected.map(row => row[0]))
+    const txFor = i => txs[atomic ? 0 : i].transaction.hash
+    assert.deepEqual(observed.transactionByCall, observed.confirmed ? slots.map(txFor) : [])
+    assert.deepEqual(await state(), next)
+    assert.equal(check(result.trace, false).phase, phase)
+    transactionCount += txs.length
+    calls += slots.length
+    if (name) {
+      golden(name, result)
+      console.log(name, phase, 'state', prior.join('/'), '->', next.join('/'),
+        'committed', JSON.stringify(observed.committed))
+    }
+    return result
+  }
+
+  const success = await run(true, [record(3), record(3), quiet(4)], 'atomic')
+  const withFailure = [record(3), record(7, true), record(5)]
+  await run(true, withFailure, 'reverted')
+  await run(false, withFailure, 'partial')
+
+  // A silent call changed after the recording. The supplied status and
+  // journal still agree with each other and produce an old-style confirmation.
+  const mismatch = structuredClone(success)
+  mismatch.trace.send.request.params[0].calls[2].data = encode(quiet(5))
+  assert.equal(check(mismatch.trace, false).confirmed, true)
+  assert.equal(check(mismatch, true, 1).reason, 'calldata')
+  golden('mismatch', mismatch)
+
+  for (const atomic of [true, false]) {
+    for (let n = 1; n <= 3; n++)
+      for (let mask = 0; mask < 2 ** n; mask++)
+        await run(atomic, Array.from({ length: n }, (_, i) => record(2, Boolean(mask & (1 << i)))))
+    await run(atomic, [bracket(4), quiet(2), bracket(1)])
+    await run(atomic, [bracket(1), bracket(2, true), bracket(3)])
+    await run(atomic, [0, 1, 31, 32, 33, 63, 64, 65].map(tag))
+  }
+  assert.equal(await rpc('eth_getBalance', [from, 'latest']), '0x0')
+  console.log('Local EVM passed', batches, 'batches,', transactionCount,
+    'batch transactions and', calls, 'requested calls')
+})
