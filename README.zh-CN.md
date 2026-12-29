@@ -22,6 +22,13 @@ EIP-5792 适配器，在临时 Anvil 链部署 OpenZeppelin Multicall 并复现�
 可从[归属证明](Wallet/Attribution.lean)和[变异测试](tests/test_evm.py)开始阅读。
 全程无需钱包凭据或外部链。
 
+第二条路径把 `wallet_sendCalls` 直接交给 Anvil。启用实验性降级的 Viem
+2.58.15 收到 −32602 后逐笔提交了三笔交易，其中两笔成功。
+[执行记录](examples/viem/anvil.json)与实际链上执行一致，
+[项目的客户端策略](Wallet/Viem.lean)仍拒绝这次重试。运行
+`.lake/build/bin/wallet --viem examples/viem/anvil.json` 可同时看到两项判定，
+预期退出码 1，`executionMatches=true`。
+
 ## 检查钱包记录
 
 安装 Elan、Lean 4.35.0 和 Python 3.10 以上版本。核心测试无额外 Lean 或

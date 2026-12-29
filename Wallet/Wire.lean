@@ -56,7 +56,7 @@ def polls (reply : Reply) (j : Json) : Read (List Report × Option Int) := do
     | _ => reports := reports.push (← report query (← res.read))
   return (reports.toList, fault)
 
-def serial (j : Json) : Read Fallback := do
+def serialHashes (j : Json) : Read (Fallback × List String) := do
   keys j ["network", "transactions"]
   let (params, res) ← rpc "eth_chainId" (← j.getObjVal? "network")
   unless params.isEmpty do throw "eth_chainId expects no parameters"
@@ -73,7 +73,9 @@ def serial (j : Json) : Read Fallback := do
     if hashes.contains hash then throw "duplicate serial transaction hash"
     hashes := hash :: hashes
     sent := sent.push (Tx.mk (← addr (← tx.getObjVal? "from")) (← payload tx))
-  return ⟨chain, sent.toList⟩
+  return (⟨chain, sent.toList⟩, hashes.reverse)
+
+def serial (j : Json) : Read Fallback := (serialHashes j).map Prod.fst
 
 def upgrade (j : Json) : Read Upgrade := do
   match ← j.getStr? with

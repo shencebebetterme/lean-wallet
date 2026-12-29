@@ -8,3 +8,5 @@ import Wallet.Multicall
 import Wallet.Evm
 import Wallet.Attribution
 import Wallet.EvmWire
+import Wallet.Viem
+import Wallet.ViemWire

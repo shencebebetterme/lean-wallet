@@ -49,6 +49,13 @@ import Lean
 #print axioms Wallet.Evm.Capture.log_projection
 #print axioms Wallet.Evm.Capture.indexed_log
 
+#print axioms Wallet.Evm.FallbackRun.sdk_binding
+#print axioms Wallet.Evm.FallbackRun.mined_slot
+#print axioms Wallet.Evm.FallbackRun.observed_committed
+#print axioms Wallet.Evm.FallbackRun.no_native_confirmation
+#print axioms Wallet.Evm.FallbackRun.blocked_invalid_params
+#print axioms Wallet.Evm.FallbackRun.policy_iff
+
 -- Also check transitive dependencies of private and generated theorems.
 open Lean in
 run_cmd do

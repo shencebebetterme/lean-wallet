@@ -25,6 +25,13 @@ operation 1 reverts. In the atomic case the same failure rolls back operation
 [mutation tests](tests/test_evm.py). No wallet credentials or live chains
 are used.
 
+A second path sends `wallet_sendCalls` straight to Anvil. After error
+−32602, Viem 2.58.15 with experimental fallback enabled submits three
+transactions. Two commit. The [recording](examples/viem/anvil.json) matches
+the mined execution, yet the [client policy](Wallet/Viem.lean) rejects that
+retry. Run `.lake/build/bin/wallet --viem examples/viem/anvil.json` for the
+two judgments. Expect exit 1 and `executionMatches=true`.
+
 ## Check a wallet recording
 
 Use Elan with Lean 4.35.0 and Python 3.10+. The core suite has no external

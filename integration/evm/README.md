@@ -74,7 +74,50 @@ in both modes and dynamic calldata at word boundaries. The first three batches
 move the two counters from 0/0 to 10/6, then 10/6 again, then 18/14.
 `node integration/evm/replay.mjs --write` deliberately refreshes the fixtures.
 
-## What is observed
+## When Viem makes the retry decision
+
+The runner also starts a second, independent test chain. It forwards
+`wallet_sendCalls` directly to Anvil, which returns −32602. With
+`experimental_fallback` enabled, this version of
+[Viem sendCalls](https://github.com/wevm/viem/blob/viem@2.58.15/src/actions/wallet/sendCalls.ts#L172-L272)
+recognizes the error text, sends each call separately and constructs a
+synthetic ID from the ordered hashes, the chain word and a 32-byte marker.
+[Viem getCallsStatus](https://github.com/wevm/viem/blob/viem@2.58.15/src/actions/wallet/getCallsStatus.ts#L68-L108)
+queries `eth_getTransactionReceipt` for these hashes. There is no wallet
+acceptance, capability discovery or native status response in this path.
+
+```sh
+.lake/build/bin/wallet --viem examples/viem/anvil.json
+# Expected exit 1
+python3 tests/test_viem_evm.py
+```
+
+In the [capture](../../examples/viem/anvil.json), calls 0 and 2 have identical
+bytes but distinct transaction hashes. `executionMatches=true` and
+`observedCommitted=[0,2]` describe what ran. The SDK moves from 100 to 600.
+`valid=false` and `fallback=blocked` say the original project policy would
+have rejected the retry after −32602. It requires explicit method
+unavailability. This difference is a local policy choice. A synthetic ID
+never grants `confirmed=true`, even at SDK status 200.
+
+The runner compares 14 direct cases with 14 controls across every failure
+mask of one through three calls, for 68 mined transactions. Controls
+substitute a −32601 reply for just the initial wallet request. The rest
+still runs on Anvil. Separate checks verify zero submissions with fallback
+disabled, a required capability (5700), or required atomicity across two
+calls (5760). The SDK returns those two capability errors locally.
+
+[FallbackRun](../../Wallet/Viem.lean) checks the two exact error profiles,
+one stable chain, complete serial submissions, the SDK's ID, pending and
+final snapshots, and the same EVM bindings as the direct transaction path.
+It assumes opt-in, no upgrade, no prior IDs and no extension capabilities.
+`mined_slot` relates each call, submission, transaction and SDK receipt.
+`observed_committed` characterizes committed slots. `policy_iff` proves that
+only the −32601 control among these matching recordings passes the original
+policy. The model excludes missing transaction hashes, wallet-specific
+error heuristics beyond these two cases and partially submitted batches.
+
+## What is observed in the native adapter
 
 [local.mjs](local.mjs) starts a disposable Anvil chain using Cancun, zero
 balances, zero gas price and zero value. It speaks to its own node through

@@ -69,12 +69,14 @@ private def transaction (j : Json) : Read Transaction := do
     ← num tx "nonce", ← minedReceipt (← j.getObjVal? "receipt"),
     ← frame root true, ← num root "gasUsed", ← arrayOf action (← root.getObjVal? "calls")⟩
 
+def execution (j : Json) : Read (List Transaction) := do
+  keys j ["transactions"]
+  arrayOf transaction (← j.getObjVal? "transactions")
+
 def capture (j : Json) : Read Capture := do
   keys j ["trace", "execution"]
   let t ← trace (← j.getObjVal? "trace")
-  let execution ← j.getObjVal? "execution"
-  keys execution ["transactions"]
-  let txs ← arrayOf transaction (← execution.getObjVal? "transactions")
+  let txs ← execution (← j.getObjVal? "execution")
   return ⟨t, txs⟩
 
 def evmVerdict (x : Capture) : Json :=

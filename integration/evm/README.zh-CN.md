@@ -69,7 +69,44 @@ Lean 判定。两种执行方式都覆盖一至三次操作的全部失败组合
 最后变为 18/14。只有显式运行 `node integration/evm/replay.mjs --write`
 才会刷新记录文件。
 
-## 怎么采集和检查
+## Viem 自行决定降级时会发生什么
+
+测试程序会另起一条临时链，把 `wallet_sendCalls` 直接发给 Anvil。
+节点返回 −32602。启用 `experimental_fallback` 时，这个版本的
+[Viem sendCalls](https://github.com/wevm/viem/blob/viem@2.58.15/src/actions/wallet/sendCalls.ts#L172-L272)
+会识别错误消息，逐笔提交交易，再按顺序拼接交易哈希、链编号和 32 字节标记，
+生成一个合成 ID。
+[Viem getCallsStatus](https://github.com/wevm/viem/blob/viem@2.58.15/src/actions/wallet/getCallsStatus.ts#L68-L108)
+按这些哈希调用 `eth_getTransactionReceipt`。这条路径不含能力查询、钱包接受批次
+或钱包返回批次状态的证据。
+
+```sh
+.lake/build/bin/wallet --viem examples/viem/anvil.json
+# 预期退出码 1
+python3 tests/test_viem_evm.py
+```
+
+在[这份记录](../../examples/viem/anvil.json)里，调用 0 和 2 的字节完全相同，
+对应的交易哈希却不同。`executionMatches=true` 和 `observedCommitted=[0,2]`
+说明实际执行情况，SDK 状态从 100 变成 600。`valid=false` 和
+`fallback=blocked` 表示项目原有策略会拒绝在 −32602 之后重试。
+这项策略要求明确的方法不可用错误。即便 SDK 报告 200，合成 ID 也无法取得
+`confirmed=true`。
+
+一至三次调用的全部失败组合产生 14 个直连案例和 14 个对照案例，共 68 笔上链交易。
+对照组仅将最初的钱包错误换成 −32601，此后的所有操作照常在 Anvil 执行。
+另有三项测试确认未发出交易，分别为关闭降级、要求必选能力（5700）、
+要求两次调用原子执行（5760）。后两项错误由 SDK 在本地返回。
+
+[FallbackRun](../../Wallet/Viem.lean)检查上述两种错误、稳定的链、完整的逐笔提交、
+SDK 合成 ID、待处理与最终状态，并复用直接交易的 EVM 证据核验。
+此处假设明确允许降级、没有升级、历史 ID 或扩展能力。`mined_slot`
+逐个关联请求、提交、上链交易和 SDK 回执。`observed_committed`刻画哪些位置
+保留了效果。`policy_iff` 证明符合这两类执行证据的记录中只有 −32601 对照组
+通过项目原有策略。缺失交易哈希、其他钱包的错误匹配规则和只提交部分调用
+都超出本模型范围。
+
+## 原生适配器的证据采集和检查
 
 [local.mjs](local.mjs) 启动临时 Anvil 链，使用 Cancun 规则，账户余额、
 Gas 价格和转账金额均为零。客户端经私有 Unix 套接字与自己的节点通信。

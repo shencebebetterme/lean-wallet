@@ -254,3 +254,88 @@ export async function capture(local, { from, target, calls, atomic, id }) {
   const trace = { capabilities, send, evidence: { upgrade: 'idle', priorIds: [], journal }, polls }
   return { trace, execution: { transactions } }
 }
+
+// Exercise Viem's own experimental serial path. The first RPC goes straight
+// to Anvil. The optional control substitutes just the missing-method error.
+export async function captureFallback(local, {
+  from, target, calls, id, control = false, forceAtomic = false, mandatory = false, optIn = true,
+}) {
+  const { submit, mine } = locals.get(local)
+  const { rpc, chainId } = local
+  assert(local.accounts.includes(from))
+  assert(isAddress(target) && calls.length > 0)
+  let nonce = Number(await rpc('eth_getTransactionCount', [from, 'pending']))
+  let send
+  let network
+  const sent = []
+  const queried = []
+  let nextId = 1
+  const transport = custom({
+    async request({ method, params = [] }) {
+      // Deterministic envelope IDs at the EIP-1193 boundary, as above.
+      const header = { jsonrpc: '2.0', id: nextId++ }
+      const request = { ...header, method, params: JSON.parse(JSON.stringify(params)) }
+      if (method === 'wallet_sendCalls') {
+        assert.equal(send, undefined)
+        try {
+          if (control)
+            throw Object.assign(new Error('Method not found'), { code: -32601 })
+          return await rpc(method, params)
+        } catch (e) {
+          const error = { code: e.code, message: e.message }
+          send = { request, response: { ...header, error } }
+          throw e
+        }
+      }
+      assert(send)
+      if (method === 'eth_chainId') {
+        const result = await rpc(method, params)
+        assert.equal(result, numberToHex(chainId))
+        network ??= { request, response: { ...header, result } }
+        return result
+      }
+      if (method === 'eth_sendTransaction') {
+        assert(network)
+        assert.equal(params[0].from, from)
+        assert.equal(params[0].to, target)
+        const result = await submit({ ...params[0], gas: '0x200000', nonce: numberToHex(nonce++) })
+        sent.push({ request, response: { ...header, result } })
+        return result
+      }
+      assert.equal(method, 'eth_getTransactionReceipt')
+      queried.push(params[0])
+      return rpc(method, params)
+    },
+  }, { retryCount: 0 })
+  const client = createWalletClient({ chain: { id: chainId }, account: from, transport })
+  let result
+  try {
+    result = await client.sendCalls({
+      id, calls: calls.map(data => ({ to: target, data })), forceAtomic,
+      capabilities: mandatory ? { probe: { optional: false } } : undefined,
+      experimental_fallback: optIn, experimental_fallbackDelay: 0,
+    })
+  } catch (e) {
+    assert.equal(sent.length, 0)
+    assert.equal(send.response.error.code, -32602)
+    throw e
+  }
+  assert.equal(sent.length, calls.length)
+  const hashes = sent.map(pair => pair.response.result)
+  async function status() {
+    const report = await client.getCallsStatus(result)
+    assert.deepEqual(queried.splice(0), hashes)
+    return {
+      ...pick(report, ['version', 'atomic', 'chainId', 'status', 'statusCode']),
+      receipts: report.receipts.map(r => pick(r, ['transactionHash', 'status'])),
+    }
+  }
+  const pending = await status()
+  await mine()
+  const final = await status()
+  const transactions = await Promise.all(hashes.map(hash => evidence(rpc, hash)))
+  return {
+    send, allowFallback: optIn, fallback: { network, transactions: sent },
+    sdk: { id: result.id, pending, final }, execution: { transactions },
+  }
+}

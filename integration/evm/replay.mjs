@@ -7,14 +7,14 @@ import { fileURLToPath } from 'node:url'
 import {
   decodeEventLog, decodeFunctionResult, encodeFunctionData, numberToHex,
 } from 'viem'
-import { capture, compileContract, deploy, withAnvil } from './local.mjs'
+import { capture, captureFallback, compileContract, deploy, withAnvil } from './local.mjs'
 
 assert(process.argv.length === 2 || (process.argv.length === 3 && process.argv[2] === '--write'))
 const write = process.argv[2] === '--write'
 const cli = fileURLToPath(new URL('../../.lake/build/bin/wallet', import.meta.url))
 
-function check(record, evm = true, expectedExit = 0) {
-  const checked = spawnSync(cli, evm ? ['--evm'] : [], {
+function check(record, mode = '--evm', expectedExit = 0) {
+  const checked = spawnSync(cli, mode ? [mode] : [], {
     input: JSON.stringify(record) + '\n', encoding: 'utf8', timeout: 20_000,
   })
   assert.equal(checked.stderr, '')
@@ -22,8 +22,8 @@ function check(record, evm = true, expectedExit = 0) {
   return JSON.parse(checked.stdout)
 }
 
-function golden(name, record) {
-  const path = new URL('../../examples/evm/' + name + '.json', import.meta.url)
+function golden(name, record, group = 'evm') {
+  const path = new URL('../../examples/' + group + '/' + name + '.json', import.meta.url)
   const text = JSON.stringify(record, null, 2) + '\n'
   if (write) writeFileSync(path, text)
   assert.equal(text, readFileSync(path, 'utf8'), 'capture drift in ' + name)
@@ -131,7 +131,7 @@ await withAnvil({ chainId: 31337 }, async local => {
   const mismatch = structuredClone(success)
   mismatch.trace.send.request.params[0].calls[2].data = encode(quiet(5))
   assert.equal(check(mismatch.trace, false).confirmed, true)
-  assert.equal(check(mismatch, true, 1).reason, 'calldata')
+  assert.equal(check(mismatch, '--evm', 1).reason, 'calldata')
   golden('mismatch', mismatch)
 
   for (const atomic of [true, false]) {
@@ -145,4 +145,57 @@ await withAnvil({ chainId: 31337 }, async local => {
   assert.equal(await rpc('eth_getBalance', [from, 'latest']), '0x0')
   console.log('Local EVM passed', batches, 'batches,', transactionCount,
     'batch transactions and', calls, 'requested calls')
+})
+
+// This time no EIP-5792 provider answers the wallet request. Viem itself
+// decides whether to try serial sends and how to interpret the results.
+await withAnvil({ chainId: 31337 }, async local => {
+  const { rpc, accounts } = local
+  const from = accounts[0]
+  const target = await deploy(local, { from, bytecode: probe.bytecode })
+  assert.equal(await rpc('eth_getCode', [target, 'latest']), probe.deployed)
+  const params = { from, target, calls: [record(3), record(3)].map(encode), id: '0x1234' }
+  const nonce = () => rpc('eth_getTransactionCount', [from, 'pending'])
+  const first = await nonce()
+  await assert.rejects(captureFallback(local, { ...params, forceAtomic: true }), { code: 5760 })
+  await assert.rejects(captureFallback(local, { ...params, mandatory: true }), { code: 5700 })
+  await assert.rejects(captureFallback(local, { ...params, optIn: false }),
+    err => err.name === 'TransactionExecutionError' && err.cause?.code === -32602)
+  assert.equal(await nonce(), first)
+
+  let batches = 0
+  let txCount = 0
+  let counter = 0n
+  const query = encodeFunctionData({ abi: probe.abi, functionName: 'total' })
+  for (const control of [false, true]) {
+    for (let n = 1; n <= 3; n++) {
+      for (let mask = 0; mask < 2 ** n; mask++) {
+        const slots = Array.from({ length: n }, (_, i) => i)
+        const committed = slots.filter(i => !(mask & (1 << i)))
+        const calls = slots.map(i => encode(record(3, !committed.includes(i))))
+        const record_ = await captureFallback(local, {
+          from, target, calls, id: numberToHex(++batches, { size: 4 }), control,
+        })
+        const observed = check(record_, '--viem', control ? 0 : 1)
+        const status = committed.length === n ? 200 : committed.length === 0 ? 500 : 600
+        assert.equal(observed.executionMatches, true)
+        assert.equal(observed.valid, control)
+        assert.equal(observed.rpcError, control ? -32601 : -32602)
+        assert.equal(observed.sdkStatus, status)
+        assert.equal(observed.confirmed, false)
+        assert.equal(observed.phase, control ? 'serial_submitted' : 'fallback_blocked')
+        assert.deepEqual(observed.transactionByCall, [])
+        assert.deepEqual(observed.observedCommitted, committed)
+        counter += 3n * BigInt(committed.length)
+        const total = await rpc('eth_call', [{ to: target, data: query }, 'latest'])
+        assert.equal(BigInt(total), counter)
+        txCount += n
+        if (n === 3 && mask === 2 && !control) golden('anvil', record_, 'viem')
+      }
+    }
+  }
+  assert.equal(BigInt(await nonce()) - BigInt(first), BigInt(txCount))
+  assert.equal(await rpc('eth_getBalance', [from, 'latest']), '0x0')
+  console.log('Viem experimental fallback passed', batches, 'batches,', txCount,
+    'transactions and 3 no-send cases')
 })
