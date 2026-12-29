@@ -88,3 +88,4 @@ run_cmd do
 
 #print axioms Wallet.Delivery.sound
 #print axioms Wallet.Delivery.wrong_credits
+#print axioms Wallet.Delivery.receipt_projection

@@ -415,3 +415,27 @@ proofs establish consistency of the recorded data. They do not establish
 fork choice, finality, signature validity, EVM correctness or payment.
 [Lean Reorg](https://github.com/shencebebetterme/lean-reorg) covers log
 index recovery under a separately supplied canonical window.
+
+### Compare a range scan to wallet receipts
+
+The optional `--windows` mode captures the same three traces and [six range scans](examples/windows).
+Before leaving each branch it queries block headers, `eth_getBlockReceipts`
+and `eth_getLogs` separately. Use the environment above.
+
+```sh
+out=$(mktemp -d)
+node integration/evm/delivery.mjs --windows "$out"
+for file in examples/delivery/*.json examples/windows/*.json; do
+  cmp "$file" "$out/$(basename "$file")" || exit 1
+done
+```
+
+[The offline test](tests/test_delivery.py) compares the independently fetched receipts and logs
+with the wallet's per-transaction observations. For accepted traces,
+[`receipt_projection`](Wallet/DeliveryProof.lean) proves that receipt events
+on both branches recover the requested calls in order. Adopted events match
+the refreshed wait positions and share no block hash with orphaned events.
+The [range verifier](https://github.com/shencebebetterme/lean-reorg) can
+check every scan with `scripts/receipts.py`, including the execution that
+credits item 8 in place of item 9. An accurate index can record a delivery
+that the wallet must refuse. All three RPC methods still rely on one node.

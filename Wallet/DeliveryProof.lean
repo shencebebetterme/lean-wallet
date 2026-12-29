@@ -305,4 +305,52 @@ theorem wrong_credits (diff : x.finalState.credits ≠ (play x.anchor.state x.re
     ¬Recovered x :=
   fun h => diff (congrArg State.credits h.final)
 
+/-- Preserve full receipt order, including transactions in the same block. -/
+def receiptEvents (blocks : List Block) := (rows blocks).flatMap (·.receipt.logs)
+
+/-- The verified Delivered ABI uses the third topic for the item.
+    An ill-shaped event alone is not evidence of a delivery. -/
+def Event.delivery (e : Event) : Call := ⟨e.topics[2]?.getD 0, e.data⟩
+
+private theorem Passed.events (h : Passed x) (side : bs ∈ x.branches) :
+    receiptEvents bs = (rows bs).map (fun r =>
+      Event.mk r.location r.location.index false x.target
+        [deliveredTopic, x.sender, r.call.item] r.call.units) := by
+  unfold receiptEvents
+  have valid := h.receipts _ side
+  generalize rows bs = rs at valid ⊢
+  induction rs with
+  | nil => rfl
+  | cons r rs ih =>
+    rw [List.flatMap_cons, valid r (.head _), ih (fun v hv => valid v (.tail _ hv))]
+    rfl
+
+/-- Recovery binds successful receipt logs to requests and refreshed positions.
+    The projections here use only receipt logs, independent of calldata. -/
+theorem receipt_projection (ok : check x = true) :
+    (receiptEvents x.removed).map Event.delivery = x.requests ∧
+    (receiptEvents x.adopted).map Event.delivery = x.requests ∧
+    (receiptEvents x.adopted).map Event.location = x.waits.map Wait.resolved ∧
+    ∀ new ∈ receiptEvents x.adopted, ∀ old ∈ receiptEvents x.removed,
+      new.location.blockHash ≠ old.location.blockHash := by
+  have h := passed ok
+  have first := h.events (oldSide x)
+  have second := h.events (newSide x)
+  have locations : (receiptEvents x.adopted).map Event.location = x.waits.map Wait.resolved := by
+    rw [second, List.map_map, h.positions]
+    rfl
+  refine ⟨?_, ?_, locations, ?_⟩
+  · rw [first, List.map_map]
+    exact h.original
+  · rw [second, List.map_map]
+    exact h.replacement
+  · intro new hn old ho
+    have pos := List.mem_map_of_mem (f := Event.location) hn
+    rw [locations] at pos
+    obtain ⟨w, hw, e⟩ := List.mem_map.mp pos
+    rw [first] at ho
+    obtain ⟨r, hr, rfl⟩ := List.mem_map.mp ho
+    rw [← e]
+    exact h.fresh w hw r hr
+
 end Wallet.Delivery

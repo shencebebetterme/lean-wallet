@@ -359,3 +359,24 @@ JSON 投影、字节绑定和采集在内核外完成。证明说明记录内部
 终局性、签名有效性、EVM 正确性或真实支付。
 [Lean Reorg](https://github.com/shencebebetterme/lean-reorg/blob/main/README.zh-CN.md)
 另行处理给定规范窗口下的日志索引恢复。
+
+### 核对范围扫描和钱包回执
+
+可选的 `--windows` 模式保留三份原始记录，另存[六次范围扫描](examples/windows)。
+采集器在每条分支结束前分别读取区块头、`eth_getBlockReceipts` 和 `eth_getLogs`。
+沿用上面的环境运行。
+
+```sh
+out=$(mktemp -d)
+node integration/evm/delivery.mjs --windows "$out"
+for file in examples/delivery/*.json examples/windows/*.json; do
+  cmp "$file" "$out/$(basename "$file")" || exit 1
+done
+```
+
+[离线测试](tests/test_delivery.py)比较单独采集的整块回执、扫描日志和钱包逐笔查询结果。
+对通过验收的记录，[`receipt_projection`](Wallet/DeliveryProof.lean) 证明两条分支的回执事件
+都按顺序还原原请求。新分支事件与刷新后的等待位置一一对应，与旧分支事件没有共同区块哈希。
+[范围检查器](https://github.com/shencebebetterme/lean-reorg)的 `scripts/receipts.py`
+能验证每份扫描，包括把条目 9 的单位转记给条目 8 的那次执行。索引可以准确记录一笔
+钱包必须拒绝的交付。三种 RPC 请求仍依赖同一个本地节点。

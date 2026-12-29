@@ -10,7 +10,8 @@ import {
 } from 'viem'
 import { compileContract, deploy, mineTogether, withAnvil } from './local.mjs'
 
-assert.equal(process.argv.length, 3, 'node integration/evm/delivery.mjs EMPTY_DIRECTORY | --sweep')
+const withWindows = process.argv[2] === '--windows'
+assert.equal(process.argv.length, withWindows ? 4 : 3, 'node integration/evm/delivery.mjs [--windows] EMPTY_DIRECTORY | --sweep')
 const viem = JSON.parse(readFileSync(new URL('node_modules/viem/package.json', import.meta.url), 'utf8'))
 assert.equal(viem.version, '2.58.15')
 const source = readFileSync(new URL('Delivery.sol', import.meta.url), 'utf8')
@@ -26,7 +27,29 @@ function sdkPosition(r) {
   return { ...pick(r, position), blockNumber: hex(r.blockNumber), transactionIndex: hex(r.transactionIndex) }
 }
 
-async function run(local, variant, scenario = {}) {
+const logFields = [...position, 'logIndex', 'removed', 'address', 'topics', 'data']
+
+// Query a live branch before reverting or closing its node. Each endpoint
+// supplies its own records, independent of the per-hash wallet receipt calls.
+async function captureWindow(rpc, fromBlock, toBlock) {
+  const query = { fromBlock, toBlock }
+  const blocks = []
+  for (let n = BigInt(fromBlock); n <= BigInt(toBlock); n++) {
+    const block = await rpc('eth_getBlockByNumber', [hex(n), false])
+    const receipts = await rpc('eth_getBlockReceipts', [hex(n)])
+    blocks.push({
+      ...pick(block, ['number', 'hash', 'parentHash', 'transactions']),
+      receipts: receipts.map(r => ({
+        ...pick(r, [...position, 'status']),
+        logs: r.logs.map(l => pick(l, logFields)),
+      })),
+    })
+  }
+  const scan = await rpc('eth_getLogs', [query])
+  return { chainId: await rpc('eth_chainId'), query, blocks, observed: scan.map(l => pick(l, logFields)) }
+}
+
+async function run(local, variant, scenario = {}, windows = null) {
   const { rpc, accounts } = local
   const from = accounts[0]
   const to = await deploy(local, { from, bytecode })
@@ -87,7 +110,7 @@ async function run(local, variant, scenario = {}) {
         ]),
         receipt: {
           ...pick(mined, [...position, 'from', 'to', 'status']),
-          logs: mined.logs.map(l => pick(l, [...position, 'logIndex', 'removed', 'address', 'topics', 'data'])),
+          logs: mined.logs.map(l => pick(l, logFields)),
         },
       })
     }
@@ -115,6 +138,7 @@ async function run(local, variant, scenario = {}) {
   assert.equal(BigInt(anchor.state.total), 2n)
   const snapshot = await rpc('evm_snapshot')
   const removed = await branch(false)
+  if (windows) windows.removed = await captureWindow(rpc, removed[0].number, removed.at(-1).number)
   const originalRows = removed.flatMap(b => b.rows)
   const old = originalRows.map(r => r.transaction)
   const depth = async r => hex(await client.getTransactionConfirmations({ transactionReceipt: r }))
@@ -136,6 +160,7 @@ async function run(local, variant, scenario = {}) {
     probes.push({ hash, result })
   }
   const adopted = await branch(true)
+  if (windows) windows.adopted = await captureWindow(rpc, adopted[0].number, adopted.at(-1).number)
   const live = adopted.flatMap(b => b.rows)
   const waits = []
   for (const [i, { hash, nonce, input }] of old.entries()) {
@@ -222,11 +247,16 @@ if (process.argv[2] === '--sweep') {
   const directory = mkdtempSync('/tmp/lean-wallet-delivery-')
   try { await sweep(directory) } finally { rmSync(directory, { recursive: true, force: true }) }
 } else {
-  const out = process.argv[2]
+  const out = process.argv[withWindows ? 3 : 2]
   mkdirSync(out, { recursive: true })
   assert.equal(readdirSync(out).length, 0, 'use a fresh output directory')
   for (const variant of variants) {
-    const trace = await withAnvil({}, local => run(local, variant))
+    const windows = withWindows ? {} : null
+    const trace = await withAnvil({}, local => run(local, variant, {}, windows))
+    for (const [branch, window] of Object.entries(windows ?? {})) {
+      const file = join(out, variant + '-' + branch + '.json')
+      writeFileSync(file, JSON.stringify(window, null, 2) + '\n', { flag: 'wx' })
+    }
     writeFileSync(join(out, variant + '.json'), JSON.stringify(trace, null, 2) + '\n', { flag: 'wx' })
     console.log(variant, trace.waits.map(w => w.reason ?? 'same hash'),
       'total', BigInt(trace.adopted.at(-1).state.total))

@@ -80,6 +80,29 @@ def independent_branch(trace, blocks):
     return seen
 
 
+def receipt_windows(trace, name):
+    """Check the separate block and range endpoints against per-hash receipts."""
+    for branch in ("removed", "adopted"):
+        file = ROOT / "examples/windows" / f"{name}-{branch}.json"
+        window = json.loads(file.read_bytes())
+        blocks = trace[branch]
+        assert window["chainId"] == trace["chainId"]
+        assert window["query"] == {"fromBlock": blocks[0]["number"], "toBlock": blocks[-1]["number"]}
+        events = []
+        for frame, block in zip(window["blocks"], blocks, strict=True):
+            for key in ("number", "hash", "parentHash", "transactions"):
+                assert frame[key] == block[key]
+            for receipt, row in zip(frame["receipts"], block["rows"], strict=True):
+                assert receipt == {k: row["receipt"][k] for k in (*POSITION, "status", "logs")}
+                events.extend(receipt["logs"])
+        assert window["observed"] == events
+        if branch == "adopted":
+            assert [point(e) for e in events] == [wait["resolved"] for wait in trace["waits"]]
+        actual = [(int(e["topics"][2], 16), int(e["data"], 16)) for e in events]
+        requested = [(int(r["item"], 16), int(r["units"], 16)) for r in trace["requests"]]
+        assert (actual != requested) == (branch == "adopted" and name == "redirected")
+
+
 def observation(trace, name):
     assert trace["anchor"] == trace["rollback"]
     removed, adopted = trace["removed"], trace["adopted"]
@@ -130,7 +153,9 @@ def proofs(work):
     for name in NAMES:
         path = SAMPLES / (name + ".json")
         raw = path.read_bytes()
-        expected = observation(json.loads(raw), name)
+        trace = json.loads(raw)
+        expected = observation(trace, name)
+        receipt_windows(trace, name)
         code = int(not expected["valid"])
         proof = work / (name + ".lean")
         assert check(code, path) == expected
@@ -181,6 +206,11 @@ def typed_control(work):
     file.write_text(rebuilt + """
 namespace DeliveryReplay
 open Wallet.Delivery
+example : (receiptEvents sample.adopted).map Event.delivery = sample.requests :=
+  (receipt_projection checked).2.1
+example : (receiptEvents sample.adopted).map Event.location = sample.waits.map Wait.resolved :=
+  (receipt_projection checked).2.2.1
+
 def stale := { sample with waits := sample.waits.modify 0 fun w =>
     { w with resolved := (rows sample.removed)[0].location } }
 example : stale.waits.map (·.resolved.txHash) = sample.waits.map (·.resolved.txHash) :=
