@@ -278,6 +278,16 @@ def status_table(run):
 
 
 def journal_changes(run):
+    # A response copying a fraudulent journal is still inconsistent when a
+    # failed transaction claims committed logs.
+    t = fixtures()["partial"][0]
+    rows = t["evidence"]["journal"]
+    rows[1]["receipt"]["logs"] = rows[0]["receipt"]["logs"]
+    t["polls"][-1]["response"]["result"]["receipts"][1] = deepcopy(rows[1]["receipt"])
+    run.add(t, "invalid", reason="reverted_logs")
+    t = fixtures()["atomic"][0]
+    t["evidence"]["journal"][0]["receipt"]["logs"][0]["topics"] *= 5
+    run.add(t, "malformed")
     for groups in ([[1, 0], [2]], [[0], [2]], [[0, 1], [1]], [[0, 1, 2], [3]], [[], [0, 1, 2]]):
         t = trace()
         t["evidence"]["journal"] = journal(groups, [True] * 2)

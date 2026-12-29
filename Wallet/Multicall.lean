@@ -8,18 +8,53 @@ namespace Wallet.Evm
 
 namespace Abi
 
-def word (n : Nat) : String :=
+def wordChars (n : Nat) : List Char :=
   let chars := Nat.toDigits 16 n
-  (String.ofList (List.replicate (64 - chars.length) '0' ++ chars)).toLower
+  List.replicate (64 - chars.length) '0' ++ chars
 
-def size (s : String) : Nat := (s.length - 2) / 2
+def word (n : Nat) := String.ofList (wordChars n)
+
+/-- The wire decoder supplies only ASCII hexadecimal. Work on the UTF-8
+bytes so the kernel can compute the actual ABI envelope by reduction. -/
+def size (s : String) : Nat := (s.utf8ByteSize - 2) / 2
+
+def bodyChars (s : String) : List Char :=
+  (s.toByteArray.data.toList.drop 2).map (fun b => Char.ofNat b.toNat)
+
+theorem ascii_chars (s : String) (h : ∀ c ∈ s.toList, c.toNat ≤ 127) :
+    s.toByteArray.data.toList.map (fun b => Char.ofNat b.toNat) = s.toList := by
+  suffices ∀ xs : List Char, (∀ c ∈ xs, c.toNat ≤ 127) →
+      (xs.flatMap String.utf8EncodeChar).map (fun b => Char.ofNat b.toNat) = xs by
+    have eq := this s.toList h
+    rw [← String.ofList_toList (s := s)] at ⊢
+    rw [String.toList_ofList]
+    simpa [String.ofList, List.utf8Encode] using eq
+  intro xs
+  induction xs with
+  | nil => simp
+  | cons x xs ih =>
+    intro hs
+    have hx : x.toNat ≤ 127 := hs x (by simp)
+    have bound : x.toNat < 256 := by omega
+    rw [List.flatMap_cons, List.map_append, ih (fun c hc => hs c (by simp [hc]))]
+    simp [String.utf8EncodeChar, hx, Nat.mod_eq_of_lt bound]
+
+theorem ascii_body (s : String) (h : ∀ c ∈ s.toList, c.toNat ≤ 127) :
+    bodyChars s = s.toList.drop 2 ∧ size s = (s.length - 2) / 2 := by
+  have ascii := ascii_chars s h
+  refine ⟨by rw [bodyChars, List.map_drop, ascii], ?_⟩
+  have len := congrArg List.length ascii
+  rw [List.length_map] at len
+  change (s.toByteArray.data.toList.length - 2) / 2 = (s.toList.length - 2) / 2
+  rw [len]
 
 /-- A dynamic element consumes a length word followed by whole data words. -/
 def span (s : String) : Nat := 32 + 32 * ((size s + 31) / 32)
 
-def tail (s : String) : String :=
-  word (size s) ++ (s.drop 2).toString ++
-    String.ofList (List.replicate (2 * (span s - 32 - size s)) '0')
+def tailChars (s : String) : List Char :=
+  wordChars (size s) ++ bodyChars s ++ List.replicate (2 * (span s - 32 - size s)) '0'
+
+def tail (s : String) := String.ofList (tailChars s)
 
 def offsets (start : Nat) : List String → List Nat
   | [] => []
@@ -28,9 +63,9 @@ def offsets (start : Nat) : List String → List Nat
 /-- Canonical calldata for the single dynamic argument of multicall(bytes[]).
     Offsets inside the array are relative to the end of its length word. -/
 def multicall (inputs : List String) : String :=
-  "0xac9650d8" ++ word 32 ++ word inputs.length ++
-    String.join ((offsets (32 * inputs.length) inputs).map word) ++
-    String.join (inputs.map tail)
+  String.ofList (['0','x','a','c','9','6','5','0','d','8'] ++ wordChars 32 ++
+    wordChars inputs.length ++ (offsets (32 * inputs.length) inputs).flatMap wordChars ++
+    inputs.flatMap tailChars)
 
 @[simp] theorem offsets_length (start : Nat) (xs : List String) :
     (offsets start xs).length = xs.length := by

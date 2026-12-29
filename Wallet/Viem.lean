@@ -155,7 +155,7 @@ theorem policy_iff (h : x.executionMatches = true) : x.valid = true ↔ x.code =
   obtain ⟨cases, optIn, direct, _, nonempty, features, _⟩ := of_decide_eq_true p
   rcases cases with ⟨err, _⟩ | ⟨err, _⟩
   · simp [blocked_invalid_params err, err]
-  · simp [valid, h, Trace.valid, Trace.checks, Trace.noBatch, Trace.serialOk,
+  · simp [valid, h, Trace.valid, Trace.checks, Journal.receipts, Trace.noBatch, Trace.serialOk,
       trace, err, Context.upgradePossible, nonempty, plan, fallbackAllowed, optIn, direct,
       duplicate, features, faultMatches, methodUnavailable]
 

@@ -38,7 +38,8 @@ def serialOk (t : Trace) : Bool :=
     predicates, including the polarity of each test. -/
 def checks (t : Trace) : List (String × Bool) :=
   [("empty_calls", !t.batch.calls.isEmpty), ("upgrade", t.ctx.upgradePossible),
-   ("serial_fallback", t.serialOk)] ++
+   ("serial_fallback", t.serialOk),
+   ("reverted_logs", t.journal.receipts.all fun r => r.ok || r.logs.isEmpty)] ++
   match t.reply with
   | .accepted id =>
     [("negotiation_or_id", accepts t.ctx t.batch id),
@@ -56,6 +57,15 @@ def confirmed (t : Trace) : Bool :=
   t.valid && decide (t.reports.getLast?.map Report.stage = some .confirmed)
 
 variable {t : Trace} {id : String} {plan : Fallback} {r : Report}
+
+/-- A tentative trace event of a reverted transaction must never be
+presented as a committed receipt log, even in a matching wallet journal. -/
+theorem reverted_no_logs (ok : t.valid = true) {r : Receipt}
+    (mem : r ∈ t.journal.receipts) (reverted : r.ok = false) : r.logs = [] := by
+  have test : ("reverted_logs", t.journal.receipts.all fun e => e.ok || e.logs.isEmpty) ∈ t.checks :=
+    by simp [checks]
+  have pass := List.all_eq_true.mp ok _ test
+  simpa [reverted] using List.all_eq_true.mp pass r mem
 
 theorem valid_serial (ok : t.valid = true) (has : t.fallback = some plan) :
     fallbackAllowed t.ctx t.batch t.reply = true ∧ plan = serialPlan t.batch := by

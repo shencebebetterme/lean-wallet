@@ -154,6 +154,11 @@ transaction uses `0x9b1e` gas. Its frame shows `0x13611`, including the first
 transaction's `0x9af3`. Also, that reverted frame still shows a tentative log.
 Its receipt contains none. Only committed events receive attribution.
 
+For this dedicated Anvil setup, each transaction must also use at least
+21,000 gas. The [mutation suite](../../tests/test_evm.py) changes all
+copies together, including the cumulative total. This floor detects impossible
+low values without attempting to verify the full gas schedule.
+
 ## Proofs and limits
 
 * [Multicall.lean](../../Wallet/Multicall.lean) proves the dynamic offset
@@ -168,6 +173,10 @@ Its receipt contains none. Only committed events receive attribution.
   `Capture.partial_commit` supplies both a committed and a failed slot.
   `Capture.indexed_log` binds an output log owner to a committed slot with
   the corresponding input and frame event.
+* [Evidence.lean](../../Wallet/Evidence.lean) connects these results to the
+  [offline certificate](../../README.md#verify-a-native-evm-certificate).
+  [Tamper tests](../../tests/test_certificates.py) separately challenge raw
+  bytes, typed execution, skipped calldata and reported log owners.
 
 The model admits zero or one ordinary leaf CALL per direct operation, with
 parent events on either side. It assumes a stable, dedicated block, one

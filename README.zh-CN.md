@@ -29,6 +29,38 @@ EIP-5792 适配器，在临时 Anvil 链部署 OpenZeppelin Multicall 并复现�
 `.lake/build/bin/wallet --viem examples/viem/anvil.json` 可同时看到两项判定，
 预期退出码 1，`executionMatches=true`。
 
+## 离线核验原生 EVM 证书
+
+运行 `lake build` 后，只需固定版本的 Lean 工具链和 Python 3.10 以上版本的
+标准库。请为证书选择尚不存在的输出路径。
+
+```sh
+d=$(mktemp -d)
+.lake/build/bin/wallet --evm --certificate "$d/Wallet.lean" examples/evm/atomic.json
+python3 scripts/verify.py examples/evm/atomic.json "$d/Wallet.lean"
+.lake/build/bin/wallet --evm examples/evm/mismatch.json
+# 预期退出码 1，原因 "calldata"
+```
+
+[证书](Wallet/Certificate.lean)证明一份具体的类型化执行记录通过了检查。
+[Capture.evidence](Wallet/Evidence.lean)推导出已尝试与跳过的调用如何覆盖
+整个请求，事件如何对应回执日志，每条日志来自哪个已提交的调用，以及确认
+与全部交易成功之间的充要关系。内核核对完整 Multicall 输入，包括发生回滚
+后跳过的调用，还核对程序输出的执行下标、日志归属和每个调用的交易哈希。
+一致的部分执行或回滚记录也能获得证书，此时 `confirmed=false`。
+
+[核验器](scripts/verify.py)将提交的证书与 Lean 和 Python 分别重新生成的
+内容逐字节比对。Python 独立编码 ABI 并计算执行结果。只有核验器在私有目录
+中重建的文件会交给 Lean。请勿直接运行来历不明的证书。成功时输出
+`verified` 并返回 0，内容错配或证明失败返回 1，输入格式或调用错误返回 2。
+仅在有效 JSON 末尾追加一个换行，再配上旧证书，核验器也会以 1 退出并向
+标准错误输出 `certificate_mismatch`。
+
+L5 范围限于原生 `--evm` 模式。JSON 解码器和逐字节比对属于内核外的可信
+环节。证书以十六进制保留完整原文，须按原记录的敏感程度保管。采集真实性、
+跟踪完整性、合约身份、链上包含性、终局性和状态变化仍需外部验证。
+普通上链日志与 `--viem` 路径有 L4 回放对照，暂不签发证书。
+
 ## 检查钱包记录
 
 安装 Elan、Lean 4.35.0 和 Python 3.10 以上版本。核心测试无额外 Lean 或
@@ -137,6 +169,10 @@ lake exe wallet examples/partial.json
 多轮查询须保留已报告的回执前缀，原子标记保持稳定。进入终态后只能重复相同
 的投影字段。这里假设没有链重组。暂不覆盖仅部分逐笔提交成功、自定义状态码、
 外层与内层执行结果不同的智能账户语义和 `wallet_showCallsStatus`。
+
+每条日志最多有四个主题。回滚交易的回执不得出现日志，即使钱包和上链日志
+中同时记载了同一条虚假事件也会拒绝。[Trace.reverted_no_logs](Wallet/Audit.lean)
+对每个通过检查的上链记录证明了这条性质。调试帧中仍允许出现临时事件。
 
 ## 证明和测试
 

@@ -99,6 +99,7 @@ def blockOrder (x : Capture) : Bool :=
     decide ((ts.map fun t => t.location.txIndex) = List.range ts.length) &&
     decide (ts.map Transaction.nonce = List.range' firstNonce ts.length) &&
     decide (logs.map MinedLog.index = List.range logs.length) &&
+    ts.all (fun t => 21000 ≤ t.receipt.gasUsed) &&
     decide (ts.map Transaction.gasUsed = gasTotals 0 ts)
 
 def binding (x : Capture) : Bool :=

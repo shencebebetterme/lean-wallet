@@ -32,6 +32,43 @@ the mined execution, yet the [client policy](Wallet/Viem.lean) rejects that
 retry. Run `.lake/build/bin/wallet --viem examples/viem/anvil.json` for the
 two judgments. Expect exit 1 and `executionMatches=true`.
 
+## Verify a native EVM certificate
+
+After `lake build`, these commands use only the pinned Lean toolchain and
+the Python 3.10+ standard library. Use a fresh output path.
+
+```sh
+d=$(mktemp -d)
+.lake/build/bin/wallet --evm --certificate "$d/Wallet.lean" examples/evm/atomic.json
+python3 scripts/verify.py examples/evm/atomic.json "$d/Wallet.lean"
+.lake/build/bin/wallet --evm examples/evm/mismatch.json
+# Expected exit 1 with reason "calldata"
+```
+
+The [certificate](Wallet/Certificate.lean) proves acceptance of a concrete
+typed capture. [Capture.evidence](Wallet/Evidence.lean) derives the full
+attempted and skipped partition, event projection, the committed request
+slot behind each receipt log, and confirmation exactly when all transactions
+succeed. The kernel checks the complete Multicall payload, including inputs
+skipped after a revert. It also checks the reported execution indices,
+log owners and per-call transaction hashes. A consistent partial execution
+or revert can be certified with `confirmed=false`.
+
+The [verifier](scripts/verify.py) compares the supplied file byte for byte
+with fresh Lean and Python reconstructions. Python independently encodes
+the ABI and computes the execution summary. Only the private reconstruction
+is passed to Lean. Never run an untrusted certificate directly. The verifier
+returns 0 with `verified`, 1 for a mismatch or failed proof, and 2 for bad
+input or invocation. Even appending a newline to valid JSON gives exit 1
+and `certificate_mismatch` on stderr with the old certificate.
+
+This L5 claim covers the native `--evm` profile. The JSON decoders and exact
+byte comparison are trusted outside the kernel. The certificate contains
+the entire input in hex, so protect it like the original. Authenticity,
+complete traces, contract identity, inclusion, finality and state changes
+remain external assumptions. The journal and `--viem` paths have L4 replay
+coverage and do not issue certificates.
+
 ## Check a wallet recording
 
 Use Elan with Lean 4.35.0 and Python 3.10+. The core suite has no external
@@ -157,6 +194,11 @@ may only be replayed unchanged in the observed fields. This assumes no reorgs.
 It excludes partial serial submissions, custom status codes, general
 smart-account semantics where outer and inner success differ, and
 `wallet_showCallsStatus`.
+
+Each log may have at most four topics. A reverted receipt must contain no
+logs, even if the wallet and journal agree on the same spurious event.
+[Trace.reverted_no_logs](Wallet/Audit.lean) proves this for every accepted
+journal row. Tentative events can still occur in debug frames.
 
 ## Proofs and checks
 

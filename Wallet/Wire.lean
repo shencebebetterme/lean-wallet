@@ -8,8 +8,9 @@ open Lean
 
 def eventLog (j : Json) : Read EventLog := do
   keys j ["address", "data", "topics"]
-  return ⟨← addr (← j.getObjVal? "address"), ← hexData (← j.getObjVal? "data"),
-    ← arrayOf hash32 (← j.getObjVal? "topics")⟩
+  let topics ← arrayOf hash32 (← j.getObjVal? "topics")
+  if topics.length > 4 then throw "too many EVM topics"
+  return ⟨← addr (← j.getObjVal? "address"), ← hexData (← j.getObjVal? "data"), topics⟩
 
 def receipt (j : Json) : Read Receipt := do
   keys j ["logs", "status", "blockHash", "blockNumber", "gasUsed", "transactionHash"]

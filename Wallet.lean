@@ -10,3 +10,4 @@ import Wallet.Attribution
 import Wallet.EvmWire
 import Wallet.Viem
 import Wallet.ViemWire
+import Wallet.Certificate

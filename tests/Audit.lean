@@ -18,6 +18,7 @@ import Lean
 #print axioms Wallet.history_persistent
 #print axioms Wallet.Report.partial_evidence
 #print axioms Wallet.Report.confirmed_coverage
+#print axioms Wallet.Trace.reverted_no_logs
 #print axioms Wallet.Trace.serial_safety
 #print axioms Wallet.Trace.no_downgrade
 #print axioms Wallet.Trace.no_resubmit
@@ -28,6 +29,12 @@ import Lean
 #print axioms Wallet.Trace.required_origin
 #print axioms Wallet.Wire.stage_roundtrip
 
+#print axioms Wallet.Evm.Abi.ascii_body
+#print axioms Wallet.Evm.Capture.envelope_of
+#print axioms Wallet.Evm.Capture.gas_floor
+#print axioms Wallet.Evm.Capture.confirmed_iff_success
+#print axioms Wallet.Evm.Capture.every_log
+#print axioms Wallet.Evm.Capture.evidence
 #print axioms Wallet.Evm.Abi.offset_at
 #print axioms Wallet.Evm.Abi.consecutive_offsets
 #print axioms Wallet.Evm.Action.event_origin

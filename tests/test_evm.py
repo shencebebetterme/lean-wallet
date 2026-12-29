@@ -170,6 +170,17 @@ def inconsistent():
             for key, value in replacements.items():
                 yield prefix + (key,), changed("atomic", prefix + (key,), value), reason
 
+    # Coordinating all four copies of the gas observation cannot make a
+    # below-floor receipt pass the dedicated Anvil block profile.
+    for value in ("0x0", "0x5207"):
+        obj = deepcopy(EXAMPLES["atomic"])
+        row = path(obj, tx)
+        row["frame"]["gasUsed"] = row["receipt"]["gasUsed"] = value
+        row["receipt"]["cumulativeGasUsed"] = value
+        obj["trace"]["evidence"]["journal"][0]["receipt"]["gasUsed"] = value
+        obj["trace"]["polls"][-1]["response"]["result"]["receipts"][0]["gasUsed"] = value
+        yield ("coordinated gas", value), obj, "block_order"
+
     for field, value in (("nonce", "0x0"), ("transactionIndex", "0x3"),
                          ("blockNumber", "0x0"), ("blockHash", HASH)):
         yield field, changed("partial", other + ("transaction", field), value), "block_order"
