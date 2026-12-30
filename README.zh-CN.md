@@ -1,12 +1,35 @@
 # Lean Wallet Calls · 钱包批量调用
 
-[English](README.md) · [LeanFactory](https://github.com/shencebebetterme/LeanFactory/blob/main/README.zh-CN.md) · [EIP-5792](https://eips.ethereum.org/EIPS/eip-5792)
+从 EIP-5792 钱包请求追到实际调用、日志与收据，核对指定链分支上的最终交付。
 
-重放 EIP-5792 钱包批次，将请求与 EVM 调用数据、回执和日志对照。Lean 4 核对实际执行的调用、回滚后保留的效果，以及 viem 的降级行为是否符合所选策略。
+[English](README.md) · [交付证明](#重组后重新核对交付) · [钱包批次](#跟踪调用进入-evm) · [LeanFactory](https://github.com/shencebebetterme/LeanFactory/blob/main/README.zh-CN.md)
 
-[复验命令与证明](https://github.com/shencebebetterme/LeanFactory/blob/main/PROJECTS.md#lean-wallet-calls) · [重组后重新核对交付](#重组后重新核对交付)
+> **三笔交易均成功，总数也如期达到 13。原本属于条目 9 的 3 个单位却记到了条目 8。**
+
+链重组后，替换交易可以沿用原发送方和 nonce，同时改变调用内容。应用将请求标为已交付前，应对照原请求检查替换交易的输入、事件和各条目的最终计数。
+
+用 Elan 安装 [Lean 4.35.0](lean-toolchain)，准备 Python 3.10 及以上版本。在仓库根目录离线重放两份 Anvil 记录，只需 Python 标准库，无需连接钱包或节点。
+
+```sh
+lake build
+python3 -S scripts/delivery.py examples/delivery/repriced.json
+
+# 反例，预期退出码 1
+python3 -S scripts/delivery.py examples/delivery/redirected.json
+```
+
+| Anvil 记录 | Viem 对 nonce 3 的判定 | 条目 7 | 条目 8 | 条目 9 | 退出码 |
+| --- | --- | ---: | ---: | ---: | ---: |
+| [提高 gas 上限](examples/delivery/repriced.json) | `repriced` | 10 | 0 | **3** | 0 |
+| [改变调用内容](examples/delivery/redirected.json) | `replaced` | 10 | **3** | 0 | 1 |
+
+两次均输出 `successful=3` 和 `after="13"`。在改写条目的记录中，第二次调用从 `deliver(9, 3)` 变为 `deliver(8, 3)`。[检查器](Wallet/Delivery.lean#L193)报 `reason=replacement_input`、`mismatch=1`（从 0 编号）。
+
+以上命令只输出判定。[复验证书](#重组后重新核对交付)还可证明，实测的[逐条目计数](Wallet/DeliveryProof.lean#L304)与在本地计数合约模型中重放原请求的结果不同。
 
 ## 跟踪调用进入 EVM
+
+对于 [EIP-5792](https://eips.ethereum.org/EIPS/eip-5792) 钱包批次，可将请求与 EVM 调用数据、回执和日志对照，核对哪些调用实际执行、哪些效果在回滚后保留，以及 Viem 的降级行为是否符合所选策略。
 
 ```sh
 lake build
@@ -228,6 +251,8 @@ lake exe wallet examples/partial.json
 
 ## 证明和测试
 
+[在 LeanFactory 复验证明](https://github.com/shencebebetterme/LeanFactory/blob/main/PROJECTS.md#lean-wallet-calls)
+
 1. [Batch.lean](Wallet/Batch.lean) 证明能力的来源、批次 ID 未被使用、
    必需能力检查和允许回退的充要条件。
 2. [Receipts.lean](Wallet/Receipts.lean) 证明上链记录有序、不同记录中的
@@ -267,21 +292,15 @@ ID 不可预测性或钱包隐私。检查器不签名，也不向外发送交�
 
 ## 重组后重新核对交付
 
-在[改写条目的实测记录](examples/delivery/redirected.json)中，Viem 三次等待都拿到了
-成功回执。合约总数在回滚时从 13 退到 2，随后又回到 13。**条目 9 却没有收到任何
-单位。** nonce 为 3 的替换交易把 3 个单位记给了条目 8。Viem 如实报告 `replaced`，
-应用若只看回执是否成功，就会漏掉这次改写。
-
-这条独立的 L5 路径跟踪对[本地计数合约](integration/evm/Delivery.sol)的逐笔调用，
-保留原有 EIP-5792 轮询规则。使用固定版本的 Lean 和 Python 3.10 以上版本，
-在仓库根目录运行以下命令。
+这条独立的 L5 路径跟踪对[本地计数合约](integration/evm/Delivery.sol)的三次逐笔调用。
+共同锚点的总数为 2，在旧分支达到 13，回滚后退至 2，在新分支又回到 13。
+原有 EIP-5792 轮询规则保持不变。
 
 ```sh
 lake build
 d=$(mktemp -d)
 python3 -S scripts/delivery.py examples/delivery/reincluded.json --write "$d/Fresh.lean"
 python3 -S scripts/delivery.py examples/delivery/reincluded.json --verify "$d/Fresh.lean"
-python3 -S scripts/delivery.py examples/delivery/repriced.json
 
 # 以下两条命令对同一实测故障都返回 1
 python3 -S scripts/delivery.py examples/delivery/redirected.json --write "$d/Fault.lean" || test "$?" -eq 1
@@ -302,7 +321,7 @@ nonce 和调用内容执行 `waitForTransactionReceipt`。在改写条目的样�
 `getTransactionConfirmations` 仍得到 5。新交易实际有 4 次确认。仅按高度计算的
 确认数无法确定哪笔交易进入了当前分支。
 
-[Wallet.Delivery.sound](Wallet/DeliveryProof.lean) 证明每个通过检查的请求位置都对应
+[Wallet.Delivery.sound](Wallet/DeliveryProof.lean#L277) 证明每个通过检查的请求位置都对应
 自己的 nonce、完全匹配的调用字节、成功回执与事件，且能在选定分支的交易列表中找到
 对应位置。刷新后的回执都不属于被移除的区块。从旧分支末态逐笔撤销，再重放新分支
 的任意区块前缀，结果与实测计数器和原始请求相应前缀的结果一致。相同调用按各自位置

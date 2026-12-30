@@ -1,12 +1,35 @@
 # Lean Wallet Calls
 
-[简体中文](README.zh-CN.md) · [LeanFactory](https://github.com/shencebebetterme/LeanFactory) · [EIP-5792](https://eips.ethereum.org/EIPS/eip-5792)
+Match EIP-5792 wallet requests to the calls, logs and receipts that survived on the selected branch.
 
-Replay EIP-5792 wallet batches and compare requests with EVM calldata, receipts and logs. Lean 4 checks which calls ran, which effects survived a revert and whether a recorded viem fallback follows the selected policy.
+[简体中文](README.zh-CN.md) · [Delivery proofs](#reconfirm-delivery-after-a-reorg) · [Wallet batches](#follow-a-call-into-the-evm) · [LeanFactory](https://github.com/shencebebetterme/LeanFactory)
 
-[Replay a proof](https://github.com/shencebebetterme/LeanFactory/blob/main/PROJECTS.md#lean-wallet-calls) · [Reconfirm delivery after a reorg](#reconfirm-delivery-after-a-reorg)
+> **All three transactions succeeded and the total reached 13. Item 8 got the three units meant for item 9.**
+
+After a reorg, a replacement transaction can keep the sender and nonce while changing the call. Before marking a delivery complete, check the replacement’s input, event and final credit against the original request.
+
+Replay two local Anvil captures from the repository root. With [Lean 4.35.0](lean-toolchain) installed via Elan and Python 3.10+ (standard library only), this runs offline without a wallet or node.
+
+```sh
+lake build
+python3 -S scripts/delivery.py examples/delivery/repriced.json
+
+# Counterexample, expected exit 1
+python3 -S scripts/delivery.py examples/delivery/redirected.json
+```
+
+| Anvil recording | Viem at nonce 3 | Item 7 | Item 8 | Item 9 | Exit |
+| --- | --- | ---: | ---: | ---: | ---: |
+| [Higher gas limit](examples/delivery/repriced.json) | `repriced` | 10 | 0 | **3** | 0 |
+| [Changed call](examples/delivery/redirected.json) | `replaced` | 10 | **3** | 0 | 1 |
+
+Both runs report `successful=3` and `after="13"`. In the redirected run the second call changed from `deliver(9, 3)` to `deliver(8, 3)`. The [checker](Wallet/Delivery.lean#L193) flags it with `reason=replacement_input` and `mismatch=1` (zero-based).
+
+The commands above report a verdict. [Replay the certificate](#reconfirm-delivery-after-a-reorg) to prove that the [recorded item counts differ](Wallet/DeliveryProof.lean#L304) from what the counter model predicts for the original requests.
 
 ## Follow a call into the EVM
+
+For [EIP-5792](https://eips.ethereum.org/EIPS/eip-5792) batches, compare wallet requests with EVM calldata, receipts and logs. Check which calls ran, which effects survived a revert and whether a recorded Viem fallback follows the selected policy.
 
 ```sh
 lake build
@@ -261,6 +284,8 @@ journal row. Tentative events can still occur in debug frames.
 
 ## Proofs and checks
 
+[Replay a proof in LeanFactory](https://github.com/shencebebetterme/LeanFactory/blob/main/PROJECTS.md#lean-wallet-calls)
+
 1. [Batch.lean](Wallet/Batch.lean) proves capability origin, ID freshness,
    mandatory-extension checks and the exact fallback predicate.
 2. [Receipts.lean](Wallet/Receipts.lean) proves order and disjointness of
@@ -308,24 +333,16 @@ wallet privacy. The checker neither signs nor transmits transactions.
 
 ## Reconfirm delivery after a reorg
 
-All three Viem waits returned successful receipts in the
-[redirected run](examples/delivery/redirected.json). The contract total went
-from 13 to 2 at rollback and back to 13. **Item 9 still received nothing.**
-The replacement at nonce 3 credited three units to item 8. Viem reported
-`replaced`. An application that accepts any successful resolution would
-miss the change.
-
-This separate L5 profile follows serial calls to a
-[local counter contract](integration/evm/Delivery.sol). It leaves the
-original EIP-5792 polling rules unchanged. Run from the repository root
-with the pinned Lean toolchain and Python 3.10+.
+This separate L5 profile follows three serial calls to a
+[local counter contract](integration/evm/Delivery.sol). The counter reads 2
+at the common anchor, reaches 13 on the old branch, rolls back to 2 and reaches 13 again on the
+adopted branch. The original EIP-5792 polling rules remain unchanged.
 
 ```sh
 lake build
 d=$(mktemp -d)
 python3 -S scripts/delivery.py examples/delivery/reincluded.json --write "$d/Fresh.lean"
 python3 -S scripts/delivery.py examples/delivery/reincluded.json --verify "$d/Fresh.lean"
-python3 -S scripts/delivery.py examples/delivery/repriced.json
 
 # Each command below returns 1 for the same observed fault.
 python3 -S scripts/delivery.py examples/delivery/redirected.json --write "$d/Fault.lean" || test "$?" -eq 1
@@ -349,7 +366,7 @@ second receipt returns 5 even though the original hash lookup is empty.
 The replacement has depth 4. The SDK's height count alone cannot identify
 the included transaction.
 
-[Wallet.Delivery.sound](Wallet/DeliveryProof.lean) proves that each
+[Wallet.Delivery.sound](Wallet/DeliveryProof.lean#L277) proves that each
 accepted request slot has its own nonce, exact calldata, successful receipt
 and matching event at a location in the selected block's transaction list.
 No refreshed receipt belongs to any removed block. Undoing the removed
