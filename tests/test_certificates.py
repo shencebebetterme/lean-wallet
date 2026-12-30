@@ -1,6 +1,7 @@
 """Offline exact-byte and kernel regressions for native --evm captures."""
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -122,13 +123,42 @@ with tempfile.TemporaryDirectory(prefix="wallet-test-") as directory:
     assert b"decide" in rejected.stdout and b"false" in rejected.stdout, rejected.stdout[:600]
     # After a revert the last call has no frame, so only the reconstructed
     # Multicall envelope can detect this change to the unattempted suffix.
-    reverted = json.loads((SAMPLES / "reverted.json").read_bytes())
-    last = reverted["trace"]["send"]["request"]["params"][0]["calls"][-1]["data"]
+    path = SAMPLES / "reverted.json"
+    reverted = json.loads(path.read_bytes())
+    calls = reverted["trace"]["send"]["request"]["params"][0]["calls"]
+    sent = reverted["execution"]["transactions"][0]["transaction"]["input"]
+    assert sent == multicall(calls)
+    last = calls[-1]["data"]
+    assert last.endswith("0")
+    calls[-1]["data"] = last[:-1] + "1"
+    expected = multicall(calls)
+    assert len(expected) == len(sent) and expected != sent
     old = json.dumps(last).encode()
     source = (root / "reverted.lean").read_bytes()
     assert source.count(old) == 1
     wrong = root / "WrongSuffix.lean"
-    wrong.write_bytes(source.replace(old, json.dumps(last[:-1] + "1").encode()))
-    rejected = run(1, "lake", "env", "lean", wrong)
-    assert b"rfl" in rejected.stdout, rejected.stdout[:600]
+    changed = source.replace(old, json.dumps(calls[-1]["data"]).encode())
+    wrong.write_bytes(changed)
+    mismatch(path, wrong)
+
+    # Prove the changed capture invalid instead of relying on a failed rfl
+    # over long strings. The independent encoder supplies two literals. Lean
+    # checks both against the modified sample and proves their inequality.
+    header, marker, _ = changed.partition(b"theorem accepted :")
+    assert marker and header.count(b"def sample : Capture") == 1
+    disproof = root / "SkippedCall.lean"
+    disproof.write_bytes(header + f"""
+theorem suffix_rejected : sample.valid ≠ true := by
+  intro ok
+  obtain ⟨tx, only, input⟩ := Capture.atomic_envelope ok rfl
+  have sent : (sample.transactions.head?.map Transaction.input).getD "" = "{sent}" := rfl
+  have expected : Abi.multicall sample.inputs = "{expected}" := rfl
+  have different : "{sent}" ≠ "{expected}" := by simp
+  rw [only] at sent
+  exact different (sent.symm.trans (input.trans expected))
+#print axioms suffix_rejected
+""".encode())
+    checked = run(0, "lake", "env", "lean", "--trust=0", "-DwarningAsError=true", disproof)
+    axioms = re.search(rb"'suffix_rejected' depends on axioms: \[([^\]]*)\]", checked.stdout)
+    assert axioms and set(axioms[1].split(b", ")) <= {b"propext", b"Classical.choice", b"Quot.sound"}
     print("Rejected altered bytes, evidence substitution, untrusted code, wrong owner and skipped input")
